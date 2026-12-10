@@ -1,0 +1,23 @@
+# Qt Creator / CMake build output
+build/
+build-*/
+*.user
+*.user.*
+CMakeLists.txt.user*
+
+# Local database files (created at runtime, contain personal data of readers)
+*.db
+*.sqlite
+*.db-journal
+
+# Compiled binaries
+*.exe
+*.dll
+*.o
+*.obj
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

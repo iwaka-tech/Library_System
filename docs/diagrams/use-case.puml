@@ -1,0 +1,41 @@
+@startuml use-case
+' Use Case диаграма на библиотечната информационна система.
+' Рендериране: PlantUML (разширение за VS Code или plantuml.jar).
+left to right direction
+skinparam packageStyle rectangle
+
+actor "Библиотекар" as Librarian
+actor "Читател" as Reader
+
+rectangle "Библиотечна информационна система" {
+  usecase "Управление на материали\n(добавяне, редакция, изтриване)" as UC_Materials
+  usecase "Управление на категории" as UC_Categories
+  usecase "Управление на читатели\n(регистрация, редакция, изтриване)" as UC_Readers
+  usecase "Търсене на материали" as UC_Search
+  usecase "Заемане на материал" as UC_Loan
+  usecase "Връщане на материал" as UC_Return
+  usecase "Проверка дали материалът\nе свободен" as UC_CheckFree
+  usecase "Изчисляване на срок\nза връщане" as UC_DueDate
+  usecase "Изчисляване на просрочие" as UC_Overdue
+  usecase "Генериране на справки" as UC_Reports
+  usecase "Архивиране на базата" as UC_Backup
+}
+
+Librarian --> UC_Materials
+Librarian --> UC_Categories
+Librarian --> UC_Readers
+Librarian --> UC_Search
+Librarian --> UC_Loan
+Librarian --> UC_Return
+Librarian --> UC_Reports
+Librarian --> UC_Backup
+
+' Читателят участва в заемането и връщането, но не работи със системата сам.
+UC_Loan -- Reader
+UC_Return -- Reader
+
+' <<include>>: задължителна стъпка, която винаги се изпълнява.
+UC_Loan ..> UC_CheckFree : <<include>>
+UC_Loan ..> UC_DueDate : <<include>>
+UC_Return ..> UC_Overdue : <<include>>
+@enduml

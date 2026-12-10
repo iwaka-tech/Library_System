@@ -1,0 +1,56 @@
+@startuml er
+' ER диаграма на базата данни (нотация "crow's foot").
+' PK = първичен ключ, FK = външен ключ, * = задължително (NOT NULL).
+hide circle
+skinparam linetype ortho
+
+entity "categories" as categories {
+  * id : INTEGER <<PK>>
+  --
+  * name : TEXT <<UNIQUE>>
+}
+
+entity "materials" as materials {
+  * id : INTEGER <<PK>>
+  --
+  * inventory_no : TEXT <<UNIQUE>>
+  * type : TEXT  ('book' / 'magazine' / 'other')
+  * title : TEXT
+  author : TEXT
+  category_id : INTEGER <<FK>>
+  year : INTEGER
+  location : TEXT
+  isbn : TEXT  (ISBN/ISSN, не е уникален)
+  * status : TEXT  ('active' / 'lost' / 'written_off')
+}
+
+entity "readers" as readers {
+  * id : INTEGER <<PK>>
+  --
+  * reader_no : TEXT <<UNIQUE>>
+  * first_name : TEXT
+  * last_name : TEXT
+  phone : TEXT
+  email : TEXT
+  * registered_on : TEXT (дата)
+  anonymized_on : TEXT (дата, NULL = не е анонимизиран)
+}
+
+entity "loans" as loans {
+  * id : INTEGER <<PK>>
+  --
+  * material_id : INTEGER <<FK>>
+  * reader_id : INTEGER <<FK>>
+  * loan_date : TEXT (дата)
+  * due_date : TEXT (дата)
+  return_date : TEXT (дата, NULL = не е върнат)
+  * renewal_count : INTEGER (0..2 подновявания)
+}
+
+' Една категория има 0..много материали; материалът има 0..1 категория.
+categories |o--o{ materials
+' Един материал участва в 0..много заемания (през времето).
+materials ||--o{ loans
+' Един читател има 0..много заемания.
+readers ||--o{ loans
+@enduml
