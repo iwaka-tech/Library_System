@@ -1,5 +1,7 @@
 # Библиотечна информационна система
 
+[![CI](https://github.com/iwaka-tech/Library_System/actions/workflows/ci.yml/badge.svg)](https://github.com/iwaka-tech/Library_System/actions/workflows/ci.yml) ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue) ![Qt 6](https://img.shields.io/badge/Qt-6-41cd52) [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
 > **In English:** a desktop library management system built with C++17, Qt 6
 > and SQLite. It covers the catalog, readers, loans and reports (CSV/PDF
 > export), and is backed by 212 automated test cases. The interface is in Bulgarian.
