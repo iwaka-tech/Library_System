@@ -40,4 +40,5 @@ struct LoanFilter
 
     QString text; // заглавие, инвентарен №, читателски №, име на читател
     Status status = Status::Active;
+    int readerId = 0; // само заеманията на този читател; 0 = на всички
 };

@@ -1,5 +1,6 @@
 #include "materialstab.h"
 
+#include "categoriesdialog.h"
 #include "categoryrepository.h"
 #include "materialdialog.h"
 
@@ -38,7 +39,7 @@ QTableWidgetItem *makeItem(const QString &text)
 
 } // namespace
 
-MaterialsTab::MaterialsTab(QWidget *parent)
+MaterialsTab::MaterialsTab(bool readOnly, QWidget *parent)
     : QWidget(parent)
 {
     // --- Ред с критерии за търсене ---
@@ -84,12 +85,16 @@ MaterialsTab::MaterialsTab(QWidget *parent)
     m_statusButton = new QPushButton(QStringLiteral("Отпиши / възстанови…"));
     m_statusButton->setToolTip(QStringLiteral("Отбелязва материала като изгубен или бракуван (или го връща в наличност)"));
 
+    auto *categoriesButton = new QPushButton(QStringLiteral("Категории…"));
+    categoriesButton->setToolTip(QStringLiteral("Добавяне, преименуване и изтриване на категории"));
+
     auto *buttonRow = new QHBoxLayout;
     buttonRow->addWidget(addButton);
     buttonRow->addWidget(m_editButton);
     buttonRow->addWidget(m_deleteButton);
     buttonRow->addWidget(m_statusButton);
     buttonRow->addStretch();
+    buttonRow->addWidget(categoriesButton);
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(searchRow);
@@ -106,8 +111,17 @@ MaterialsTab::MaterialsTab(QWidget *parent)
     connect(m_editButton, &QPushButton::clicked, this, &MaterialsTab::editSelected);
     connect(m_deleteButton, &QPushButton::clicked, this, &MaterialsTab::deleteSelected);
     connect(m_statusButton, &QPushButton::clicked, this, &MaterialsTab::changeStatusOfSelected);
-    connect(m_table, &QTableWidget::cellDoubleClicked, this, &MaterialsTab::editSelected);
+    connect(categoriesButton, &QPushButton::clicked, this, &MaterialsTab::manageCategories);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, &MaterialsTab::updateButtons);
+
+    if (readOnly) {
+        // Читателят само разглежда: скриваме бутоните, а двойното щракване
+        // не отваря редакцията. (Скрит бутон не може да бъде натиснат.)
+        for (QPushButton *button : {addButton, m_editButton, m_deleteButton, m_statusButton, categoriesButton})
+            button->hide();
+    } else {
+        connect(m_table, &QTableWidget::cellDoubleClicked, this, &MaterialsTab::editSelected);
+    }
 
     refresh();
 }
@@ -123,6 +137,14 @@ void MaterialsTab::reloadCategoryFilter()
     const int index = m_categoryFilter->findData(selectedId);
     m_categoryFilter->setCurrentIndex(index >= 0 ? index : 0);
     m_categoryFilter->blockSignals(false);
+}
+
+void MaterialsTab::manageCategories()
+{
+    CategoriesDialog(this).exec();
+    // Имената може да са сменени - обновяваме и филтъра, и списъка.
+    reloadCategoryFilter();
+    refresh();
 }
 
 void MaterialsTab::refresh()

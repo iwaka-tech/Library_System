@@ -150,20 +150,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_loans_active_material
 
 
 -- ---------------------------------------------------------------------
--- Начални категории. "INSERT OR IGNORE" пропуска редовете, които вече
--- съществуват (name е UNIQUE), затова е безопасно скриптът да се
--- изпълнява при всяко стартиране - категориите няма да се дублират.
--- ---------------------------------------------------------------------
-INSERT OR IGNORE INTO categories (name) VALUES
-    ('Художествена литература'),
-    ('Научна литература'),
-    ('Детска литература'),
-    ('Учебници'),
-    ('Справочници'),
-    ('Периодика');
-
-
--- ---------------------------------------------------------------------
 -- Индекси за по-бързо търсене и справки.
 -- ---------------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS ix_materials_title    ON materials(title);
@@ -172,3 +158,87 @@ CREATE INDEX IF NOT EXISTS ix_materials_category ON materials(category_id);
 CREATE INDEX IF NOT EXISTS ix_loans_material     ON loans(material_id); -- история на материал
 CREATE INDEX IF NOT EXISTS ix_loans_reader       ON loans(reader_id);  -- история на читател
 CREATE INDEX IF NOT EXISTS ix_loans_due_date     ON loans(due_date);   -- справка "просрочени"
+
+
+-- ---------------------------------------------------------------------
+-- Библиотекари: университетските имейли с пълен достъп до програмата.
+-- Всеки друг потребител с имейл @trakia-uni.bg влиза като читател.
+-- COLLATE NOCASE: "Ivan@trakia-uni.bg" и "ivan@trakia-uni.bg" са един имейл.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS librarians (
+    email    TEXT PRIMARY KEY COLLATE NOCASE CHECK (trim(email) <> ''),
+    added_on TEXT NOT NULL DEFAULT (date('now', 'localtime'))
+);
+
+
+-- ---------------------------------------------------------------------
+-- Електронни ресурси (бази данни като Web of Science и Scopus).
+-- Програмата само ги описва и отваря сайта им в браузъра. Само https://
+-- адреси, за да не може да се отвори локален файл или друга програма.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS e_resources (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE CHECK (trim(name) <> ''),
+    url         TEXT NOT NULL CHECK (url LIKE 'https://%'),
+    description TEXT
+);
+
+
+-- ---------------------------------------------------------------------
+-- Електронни издания (дигиталната библиотека). Отделно от materials
+-- (физическите екземпляри), защото нямат инвентарен номер, рафт и
+-- заемане, а имат файл.
+--
+-- Файлът се пази в папка на диска под името на SHA-256 отпечатъка си
+-- (вж. src/filestore.h); в базата е само описанието му.
+-- UNIQUE(sha256): един и същ файл не може да се качи два пъти.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS e_editions (
+    id          INTEGER PRIMARY KEY,
+    title       TEXT    NOT NULL CHECK (trim(title) <> ''),
+    author      TEXT,
+    category_id INTEGER REFERENCES categories(id) ON DELETE RESTRICT,
+    year        INTEGER CHECK (year IS NULL OR year BETWEEN 1450 AND 2100),
+    isbn        TEXT,
+    publisher   TEXT,
+    language    TEXT,
+    description TEXT,
+    file_name   TEXT    NOT NULL CHECK (trim(file_name) <> ''),
+    format      TEXT    NOT NULL CHECK (format IN ('epub', 'pdf', 'docx', 'doc', 'txt', 'odt',
+                                                   'mobi', 'azw3', 'fb2', 'cbz', 'cbr')),
+    file_size   INTEGER NOT NULL CHECK (file_size > 0),
+    sha256      TEXT    NOT NULL UNIQUE CHECK (length(sha256) = 64),
+    added_on    TEXT    NOT NULL DEFAULT (date('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS ix_e_editions_category ON e_editions(category_id);
+
+
+-- ---------------------------------------------------------------------
+-- Профил на студента. Кои полета има профилът, решава библиотекарят
+-- (student_fields), а студентът ги попълва при първи вход.
+-- Схемата "поле - стойност" (EAV) позволява да се добавя ново поле,
+-- без да се променя структурата на таблиците.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS student_fields (
+    id       INTEGER PRIMARY KEY,
+    label    TEXT    NOT NULL UNIQUE CHECK (trim(label) <> ''),
+    kind     TEXT    NOT NULL CHECK (kind IN ('text', 'number', 'choice', 'phone', 'date')),
+    options  TEXT,                                  -- за 'choice': по един избор на ред
+    required INTEGER NOT NULL DEFAULT 0 CHECK (required IN (0, 1)),
+    position INTEGER NOT NULL DEFAULT 0             -- ред във формата
+);
+
+CREATE TABLE IF NOT EXISTS students (
+    email        TEXT PRIMARY KEY COLLATE NOCASE CHECK (trim(email) <> ''),
+    name         TEXT,                              -- от Google акаунта
+    first_login  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    last_login   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- CASCADE: изтрием ли поле или студент, стойностите му изчезват с него.
+CREATE TABLE IF NOT EXISTS student_values (
+    student_email TEXT    NOT NULL REFERENCES students(email) ON DELETE CASCADE,
+    field_id      INTEGER NOT NULL REFERENCES student_fields(id) ON DELETE CASCADE,
+    value         TEXT    NOT NULL,
+    PRIMARY KEY (student_email, field_id)
+);

@@ -261,20 +261,27 @@ QList<LoanListItem> LoanService::search(const LoanFilter &filter, const QDate &t
         " JOIN materials m ON m.id = l.material_id"
         " JOIN readers r ON r.id = l.reader_id");
 
+    // "WHERE 1 = 1" е винаги вярно - така всяко следващо условие
+    // се добавя просто с " AND ...", без да се гледа дали е първото.
+    sql += QStringLiteral(" WHERE 1 = 1");
     QVariantList values;
     switch (filter.status) {
     case LoanFilter::Status::Active:
-        sql += QStringLiteral(" WHERE l.return_date IS NULL");
+        sql += QStringLiteral(" AND l.return_date IS NULL");
         break;
     case LoanFilter::Status::Overdue:
-        sql += QStringLiteral(" WHERE l.return_date IS NULL AND l.due_date < ?");
+        sql += QStringLiteral(" AND l.return_date IS NULL AND l.due_date < ?");
         values << dateToSql(today);
         break;
     case LoanFilter::Status::Returned:
-        sql += QStringLiteral(" WHERE l.return_date IS NOT NULL");
+        sql += QStringLiteral(" AND l.return_date IS NOT NULL");
         break;
     case LoanFilter::Status::All:
         break;
+    }
+    if (filter.readerId > 0) {
+        sql += QStringLiteral(" AND l.reader_id = ?");
+        values << filter.readerId;
     }
     // Невърнатите първо (по срок - най-спешните отгоре), после върнатите
     // (най-скоро върнатите отгоре). CASE дава NULL за върнатите, така че

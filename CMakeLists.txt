@@ -10,7 +10,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 #   Sql     - връзка с базата данни (драйвер QSQLITE)
 #   Test    - автоматични тестове (Qt Test)
 #   PrintSupport - печат и запис на справките в PDF (QPrinter)
-find_package(Qt6 REQUIRED COMPONENTS Widgets Sql Test PrintSupport)
+# CorePrivate: вътрешният клас QZipReader (вж. по-долу). Предупреждението
+# на Qt за вътрешни модули е известно - изключваме го.
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Sql Network Test PrintSupport Multimedia MultimediaWidgets CorePrivate)
 
 # Включва AUTOMOC (генерира код за Q_OBJECT, сигнали и слотове) и др.
 qt_standard_project_setup()
@@ -46,15 +49,38 @@ qt_add_library(librarycore STATIC
     src/reportexport.h
     src/reportexport.cpp
     src/sqlutil.h
+    src/accessrepository.h
+    src/accessrepository.cpp
+    src/eresourcerepository.h
+    src/eresourcerepository.cpp
+    src/googlesignin.h
+    src/googlesignin.cpp
+    src/edition.h
+    src/edition.cpp
+    src/filestore.h
+    src/filestore.cpp
+    src/ebookmetadata.h
+    src/ebookmetadata.cpp
+    src/editionrepository.h
+    src/editionrepository.cpp
+    src/catalogimport.h
+    src/catalogimport.cpp
+    src/studentrepository.h
+    src/studentrepository.cpp
+    src/ocr.h
+    src/ocr.cpp
 )
 target_include_directories(librarycore PUBLIC src)
-target_link_libraries(librarycore PUBLIC Qt6::Core Qt6::Sql)
+# Qt6::Gui - заради QDesktopServices (отваряне на браузъра при вход с Google).
+# Qt6::CorePrivate - заради QZipReader (четене на EPUB/DOCX/ODT, които са ZIP).
+# Това е вътрешен клас на Qt - може да се промени в нова версия на Qt.
+target_link_libraries(librarycore PUBLIC Qt6::Core Qt6::CorePrivate Qt6::Gui Qt6::Sql Qt6::Network)
 
 # schema.sql се вгражда в самата програма като ресурс (":/sql/schema.sql"),
 # така че .exe файлът не зависи от външен .sql файл.
 qt_add_resources(librarycore "schema"
     PREFIX "/"
-    FILES sql/schema.sql
+    FILES sql/schema.sql sql/seed.sql sql/seed_resources.sql sql/seed_student_fields.sql
 )
 
 # ---------------------------------------------------------------------
@@ -70,6 +96,8 @@ qt_add_executable(LibrarySystem WIN32
     src/materialstab.cpp
     src/materialdialog.h
     src/materialdialog.cpp
+    src/categoriesdialog.h
+    src/categoriesdialog.cpp
     src/readerstab.h
     src/readerstab.cpp
     src/readerdialog.h
@@ -78,8 +106,29 @@ qt_add_executable(LibrarySystem WIN32
     src/loanstab.cpp
     src/reportstab.h
     src/reportstab.cpp
+    src/logindialog.h
+    src/logindialog.cpp
+    src/librariansdialog.h
+    src/librariansdialog.cpp
+    src/eresourcestab.h
+    src/eresourcestab.cpp
+    src/myloanstab.h
+    src/myloanstab.cpp
+    src/editiondialog.h
+    src/editiondialog.cpp
+    src/editionstab.h
+    src/editionstab.cpp
+    src/catalogimportdialog.h
+    src/catalogimportdialog.cpp
+    src/profiledialog.h
+    src/profiledialog.cpp
+    src/studentstab.h
+    src/studentstab.cpp
+    src/scandialog.h
+    src/scandialog.cpp
 )
-target_link_libraries(LibrarySystem PRIVATE librarycore Qt6::Widgets Qt6::PrintSupport)
+# Multimedia - уеб камерата при сканиране на книги.
+target_link_libraries(LibrarySystem PRIVATE librarycore Qt6::Widgets Qt6::PrintSupport Qt6::Multimedia Qt6::MultimediaWidgets)
 
 # ---------------------------------------------------------------------
 # Тестове. Стартират се от Qt Creator (Tools -> Tests) или с "ctest".
@@ -108,6 +157,17 @@ add_library_test(tst_reportservice)
 add_library_test(tst_reportexport)
 add_library_test(tst_models)
 add_library_test(tst_categoryrepository)
+add_library_test(tst_accessrepository)
+add_library_test(tst_eresourcerepository)
+add_library_test(tst_googlesignin)
+add_library_test(tst_editions)
+add_library_test(tst_catalogimport)
+add_library_test(tst_studentrepository)
+add_library_test(tst_ocr)
+# tst_ocr рисува текст в изображение - нужни са истинските шрифтове на
+# Windows, а платформата offscreen ги няма. (Изображението не се показва.)
+set_tests_properties(tst_ocr PROPERTIES ENVIRONMENT_MODIFICATION
+    "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_QPA_PLATFORM=set:windows")
 
 # Тест за клетката с дата от прозорците - иска и Qt Widgets.
 add_library_test(tst_datetableitem)

@@ -52,7 +52,7 @@ void TestDatabase::createsAllTables()
     while (query.next())
         tables.insert(query.value(0).toString());
 
-    const QSet<QString> expected{"categories", "materials", "readers", "loans"};
+    const QSet<QString> expected{"categories", "materials", "readers", "loans", "librarians", "e_resources", "e_editions", "student_fields", "students", "student_values"};
     QCOMPARE(tables, expected);
 }
 
@@ -81,7 +81,7 @@ void TestDatabase::openingTwiceKeepsData()
     Database::close();
 
     QVERIFY2(Database::open(path, &error), qPrintable(error));
-    // Добавената категория е запазена, а началните (INSERT OR IGNORE) не са дублирани.
+    // Добавената категория е запазена, а началните (seed.sql) не са дублирани.
     QSqlQuery query(QStringLiteral("SELECT COUNT(*) FROM categories"));
     QVERIFY(query.next());
     QCOMPARE(query.value(0).toInt(), categoriesBefore);

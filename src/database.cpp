@@ -111,16 +111,41 @@ QStringList Database::splitSqlScript(const QString &script)
 
 bool Database::createSchema(QString *errorMessage)
 {
-    QFile file(kSchemaResource);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        setError(errorMessage, QStringLiteral("Липсва ресурсът %1.").arg(kSchemaResource));
-        return false;
+    QSqlDatabase db = QSqlDatabase::database();
+
+    // Началните данни на всяка таблица се добавят само когато таблицата
+    // е НОВА. Иначе изтрит или преименуван от потребителя ред би се
+    // появявал отново при всяко стартиране. (Таблица, добавена в по-нова
+    // версия, получава началните си данни и в стара база.)
+    struct Seed
+    {
+        QString table;
+        QString resource;
+    };
+    const QList<Seed> seeds = {
+        {QStringLiteral("categories"), QStringLiteral(":/sql/seed.sql")},
+        {QStringLiteral("e_resources"), QStringLiteral(":/sql/seed_resources.sql")},
+        {QStringLiteral("student_fields"), QStringLiteral(":/sql/seed_student_fields.sql")},
+    };
+    const QStringList existingTables = db.tables();
+    QStringList scripts{kSchemaResource};
+    for (const Seed &seed : seeds) {
+        if (!existingTables.contains(seed.table))
+            scripts << seed.resource;
     }
-    const QStringList statements = splitSqlScript(QString::fromUtf8(file.readAll()));
+
+    QStringList statements;
+    for (const QString &script : scripts) {
+        QFile file(script);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            setError(errorMessage, QStringLiteral("Липсва ресурсът %1.").arg(script));
+            return false;
+        }
+        statements << splitSqlScript(QString::fromUtf8(file.readAll()));
+    }
 
     // Всички заявки в една транзакция: или се създава цялата схема,
     // или нищо (няма да остане база с половината таблици).
-    QSqlDatabase db = QSqlDatabase::database();
     db.transaction();
     QSqlQuery query(db);
     for (const QString &statement : statements) {

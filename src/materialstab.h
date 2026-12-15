@@ -15,7 +15,8 @@ class MaterialsTab : public QWidget
     Q_OBJECT
 
 public:
-    explicit MaterialsTab(QWidget *parent = nullptr);
+    // readOnly = каталог за читатели: само търсене, без бутони за промяна.
+    explicit MaterialsTab(bool readOnly = false, QWidget *parent = nullptr);
 
 public slots:
     // Презарежда списъка от базата според текущите критерии за търсене.
@@ -26,6 +27,7 @@ private slots:
     void editSelected();
     void deleteSelected();
     void changeStatusOfSelected();
+    void manageCategories();
     void updateButtons();
 
 private:

@@ -10,6 +10,10 @@ CMakeLists.txt.user*
 *.sqlite
 *.db-journal
 
+# Google OAuth client (docs/google-login.md) - never commit
+google_oauth.json
+client_secret*.json
+
 # Compiled binaries
 *.exe
 *.dll

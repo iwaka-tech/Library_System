@@ -58,6 +58,7 @@ private slots:
     void search_statusFilter();
     void search_textIsCaseInsensitive();
     void search_order();
+    void search_onlyOneReader();
     void counts();
 
     // --- грешни входни данни и повредена база ---
@@ -486,6 +487,29 @@ void TestLoanService::search_textIsCaseInsensitive()
 
     filter.text = QStringLiteral("петрова"); // по името на читателя
     QCOMPARE(m_service.search(filter, T).size(), 2);
+}
+
+void TestLoanService::search_onlyOneReader()
+{
+    // "Моите заемания": читателят вижда само своите, вкл. върнатите.
+    const int r1 = addReader(QStringLiteral("R-1"));
+    const int r2 = addReader(QStringLiteral("R-2"));
+    const int a = lendOrWarn(addMaterial(QStringLiteral("INV-1")), r1, T);
+    lendOrWarn(addMaterial(QStringLiteral("INV-2")), r2, T);
+    lendOrWarn(addMaterial(QStringLiteral("INV-3")), r1, T);
+    QString error;
+    QVERIFY2(m_service.returnLoan(a, T.addDays(3), T.addDays(3), &error), qPrintable(error));
+
+    LoanFilter filter;
+    filter.status = LoanFilter::Status::All;
+    filter.readerId = r1;
+    const QList<LoanListItem> mine = m_service.search(filter, T.addDays(5), &error);
+    QCOMPARE(mine.size(), 2);
+    for (const LoanListItem &item : mine)
+        QCOMPARE(item.loan.readerId, r1);
+
+    filter.status = LoanFilter::Status::Active; // заедно с филтъра по състояние
+    QCOMPARE(m_service.search(filter, T.addDays(5)).size(), 1);
 }
 
 void TestLoanService::search_order()
