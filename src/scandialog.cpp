@@ -1,5 +1,6 @@
 #include "scandialog.h"
 
+#include "tutorialdialog.h"
 #include <QCamera>
 #include <QCameraDevice>
 #include <QCheckBox>
@@ -87,6 +88,7 @@ ScanDialog::ScanDialog(QWidget *parent)
     for (QPushButton *b : {m_shoot, fromFiles, m_remove, m_create, cancel})
         b->setAutoDefault(false);
     auto *bottom = new QHBoxLayout;
+    bottom->addWidget(TutorialUi::showMeButton(QStringLiteral("scan")));
     bottom->addWidget(m_firstIsCover, 1);
     bottom->addWidget(m_create);
     bottom->addWidget(cancel);

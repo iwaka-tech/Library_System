@@ -1,0 +1,64 @@
+#pragma once
+
+#include "readingstats.h"
+
+#include <QWidget>
+
+class QComboBox;
+class QDateEdit;
+class QHBoxLayout;
+class QLabel;
+class QTableWidget;
+
+// Стълбовидна диаграма - нарисувана с QPainter (без отделна библиотека).
+class BarChart : public QWidget
+{
+    Q_OBJECT
+
+public:
+    BarChart(const QString &title, const QStringList &labels, QWidget *parent = nullptr);
+    void setValues(const QList<int> &values);
+    QSize minimumSizeHint() const override { return {320, 170}; }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    QString m_title;
+    QStringList m_labels;
+    QList<int> m_values;
+};
+
+// Таб "Статистика": кои издания и категории четат студентите и кога.
+class StatisticsTab : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit StatisticsTab(QWidget *parent = nullptr);
+
+public slots:
+    void refresh();
+
+private:
+    void updateView(); // преизчислява с текущия филтър
+    void applyPreset(int index);
+    void reloadGroups();
+    StatsFilter currentFilter() const;
+    void exportCsv();
+
+    ReadingStats m_stats;
+    QComboBox *m_period = nullptr;
+    QDateEdit *m_from = nullptr;
+    QDateEdit *m_to = nullptr;
+    // По едно падащо меню за всяко поле "избор от списък" (Факултет, Курс...).
+    QHBoxLayout *m_groupRow = nullptr;
+    QList<QComboBox *> m_groupCombos; // data на комбото = field id
+    QString m_groupsSignature;        // за да не ги създаваме наново, ако полетата не са сменени
+    QLabel *m_summary = nullptr;
+    QLabel *m_empty = nullptr;
+    QTableWidget *m_editions = nullptr;
+    QTableWidget *m_categories = nullptr;
+    BarChart *m_weekdays = nullptr;
+    BarChart *m_hours = nullptr;
+};

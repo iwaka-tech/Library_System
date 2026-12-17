@@ -69,6 +69,10 @@ qt_add_library(librarycore STATIC
     src/studentrepository.cpp
     src/ocr.h
     src/ocr.cpp
+    src/readingstats.h
+    src/readingstats.cpp
+    src/tutorials.h
+    src/tutorials.cpp
 )
 target_include_directories(librarycore PUBLIC src)
 # Qt6::Gui - заради QDesktopServices (отваряне на браузъра при вход с Google).
@@ -106,6 +110,9 @@ qt_add_executable(LibrarySystem WIN32
     src/loanstab.cpp
     src/reportstab.h
     src/reportstab.cpp
+    # Вход, бази данни, "моите заемания" и профил: не се показват в програмата
+    # на библиотекаря, но се компилират, за да останат работещи за
+    # студентското приложение.
     src/logindialog.h
     src/logindialog.cpp
     src/librariansdialog.h
@@ -126,6 +133,10 @@ qt_add_executable(LibrarySystem WIN32
     src/studentstab.cpp
     src/scandialog.h
     src/scandialog.cpp
+    src/statisticstab.h
+    src/statisticstab.cpp
+    src/tutorialdialog.h
+    src/tutorialdialog.cpp
 )
 # Multimedia - уеб камерата при сканиране на книги.
 target_link_libraries(LibrarySystem PRIVATE librarycore Qt6::Widgets Qt6::PrintSupport Qt6::Multimedia Qt6::MultimediaWidgets)
@@ -164,6 +175,8 @@ add_library_test(tst_editions)
 add_library_test(tst_catalogimport)
 add_library_test(tst_studentrepository)
 add_library_test(tst_ocr)
+add_library_test(tst_readingstats)
+add_library_test(tst_tutorials)
 # tst_ocr рисува текст в изображение - нужни са истинските шрифтове на
 # Windows, а платформата offscreen ги няма. (Изображението не се показва.)
 set_tests_properties(tst_ocr PROPERTIES ENVIRONMENT_MODIFICATION

@@ -2,6 +2,7 @@
 
 #include "editionrepository.h"
 
+#include "tutorialdialog.h"
 #include <QApplication>
 
 #include <QFile>
@@ -23,32 +24,40 @@ CatalogImportDialog::CatalogImportDialog(const EditionRepository &repository, QW
     : QDialog(parent)
     , m_repository(repository)
 {
-    setWindowTitle(QStringLiteral("Внасяне на каталог от CSV"));
+    setWindowTitle(QStringLiteral("Внасяне на много книги наведнъж"));
     resize(1000, 560);
 
+    // Обяснение на прост език, стъпка по стъпка - без технически термини.
     auto *help = new QLabel(QStringLiteral(
-        "Един ред = едно издание. Задължителна е колоната <b>файл</b> (път спрямо папката на CSV файла). "
-        "Останалите колони - заглавие, автор, категория, година, isbn, издател, език, описание - допълват "
-        "прочетеното от самия файл. Несъществуващите категории се създават."));
+        "<ol style='margin-left:-20px'>"
+        "<li>Запазете празната таблица (шаблона) <b>в папката с книгите</b> и я отворете с Excel.</li>"
+        "<li>Всеки ред е една книга. В колона <b>„файл“</b> напишете името на файла, напр. "
+        "<i>Под игото.epub</i>. Другите колони (заглавие, автор, категория…) може да оставите "
+        "празни - програмата ги чете от самата книга.</li>"
+        "<li>Запазете таблицата (File → Save, формат CSV) и я изберете тук.</li>"
+        "<li>Проверете списъка: <span style='color:#2E7D32'>зелените</span> редове ще се внесат, "
+        "<span style='color:#B03030'>червените</span> - не (причината е написана до тях).</li>"
+        "</ol>"));
     help->setWordWrap(true);
 
-    auto *choose = new QPushButton(QStringLiteral("Избери CSV файл…"));
-    auto *templ = new QPushButton(QStringLiteral("Запази шаблон…"));
+    auto *templ = new QPushButton(QStringLiteral("1. Запази празна таблица…"));
+    auto *choose = new QPushButton(QStringLiteral("3. Избери попълнената таблица…"));
     auto *top = new QHBoxLayout;
-    top->addWidget(choose);
     top->addWidget(templ);
+    top->addWidget(choose);
     top->addStretch();
+    top->addWidget(TutorialUi::showMeButton(QStringLiteral("import")));
 
     m_table = new QTableWidget(0, ColumnCount);
     m_table->setHorizontalHeaderLabels({QStringLiteral("Ред"), QStringLiteral("Заглавие"), QStringLiteral("Автор"),
-                                        QStringLiteral("Категория"), QStringLiteral("Файл"), QStringLiteral("Състояние")});
+                                        QStringLiteral("Категория"), QStringLiteral("Файл"), QStringLiteral("Резултат")});
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->verticalHeader()->hide();
     m_table->horizontalHeader()->setSectionResizeMode(ColStatus, QHeaderView::Stretch);
     m_summary = new QLabel;
     m_summary->setWordWrap(true);
 
-    m_importButton = new QPushButton(QStringLiteral("Внеси"));
+    m_importButton = new QPushButton(QStringLiteral("4. Внеси"));
     m_importButton->setEnabled(false);
     auto *close = new QPushButton(QStringLiteral("Затвори"));
     for (QPushButton *b : {choose, templ, m_importButton, close})
@@ -72,8 +81,8 @@ CatalogImportDialog::CatalogImportDialog(const EditionRepository &repository, QW
 
 void CatalogImportDialog::chooseCsv()
 {
-    const QString path = QFileDialog::getOpenFileName(this, windowTitle(), QString(),
-                                                      QStringLiteral("CSV файлове (*.csv *.txt)"));
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Попълнената таблица"), QString(),
+                                                      QStringLiteral("Таблица CSV (*.csv *.txt)"));
     if (path.isEmpty())
         return;
     QString error;
@@ -116,10 +125,12 @@ void CatalogImportDialog::showRows()
     m_table->resizeColumnsToContents();
     m_table->horizontalHeader()->setSectionResizeMode(ColStatus, QHeaderView::Stretch);
     m_importButton->setEnabled(ready > 0);
-    m_importButton->setText(QStringLiteral("Внеси %1").arg(ready));
+    m_importButton->setText(QStringLiteral("4. Внеси %1 книги").arg(ready));
     m_summary->setText(done > 0 ? QStringLiteral("Внесени: %1. С грешка: %2.").arg(done).arg(m_rows.size() - done)
-                                : QStringLiteral("Редове: %1, готови: %2, с грешка: %3. Нови категории: %4.")
-                                      .arg(m_rows.size()).arg(ready).arg(m_rows.size() - ready).arg(newCategories));
+                                : QStringLiteral("Книги в таблицата: %1. Ще се внесат: %2. С проблем: %3.%4")
+                                      .arg(m_rows.size()).arg(ready).arg(m_rows.size() - ready)
+                                      .arg(newCategories > 0 ? QStringLiteral(" Нови категории: %1.").arg(newCategories)
+                                                             : QString()));
 }
 
 void CatalogImportDialog::runImport()
@@ -134,8 +145,8 @@ void CatalogImportDialog::runImport()
 
 void CatalogImportDialog::saveTemplate()
 {
-    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Шаблон за CSV"),
-                                                      QStringLiteral("katalog.csv"), QStringLiteral("CSV (*.csv)"));
+    const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Запазете таблицата в папката с книгите"),
+                                                      QStringLiteral("knigi.csv"), QStringLiteral("Таблица CSV (*.csv)"));
     if (path.isEmpty())
         return;
     QFile file(path);

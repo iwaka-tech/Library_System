@@ -242,3 +242,16 @@ CREATE TABLE IF NOT EXISTS student_values (
     value         TEXT    NOT NULL,
     PRIMARY KEY (student_email, field_id)
 );
+
+-- Четене: една сесия = студент отвори издание и чете известно време.
+-- Записите ще идват от студентското приложение; библиотекарят ги вижда
+-- в таб "Статистика". CASCADE: изтрием ли студента (личните данни) или
+-- изданието, изчезват и сесиите му.
+CREATE TABLE IF NOT EXISTS reading_sessions (
+    id            INTEGER PRIMARY KEY,
+    student_email TEXT    NOT NULL REFERENCES students(email) ON DELETE CASCADE,
+    edition_id    INTEGER NOT NULL REFERENCES e_editions(id) ON DELETE CASCADE,
+    started_at    TEXT    NOT NULL,                 -- местно време, гггг-ММ-ддTчч:мм:сс
+    minutes       INTEGER NOT NULL DEFAULT 0 CHECK (minutes >= 0 AND minutes <= 1440)
+);
+CREATE INDEX IF NOT EXISTS idx_reading_sessions_started ON reading_sessions(started_at);

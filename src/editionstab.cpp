@@ -7,6 +7,7 @@
 #include "editiondialog.h"
 #include "scandialog.h"
 
+#include "tutorialdialog.h"
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -69,6 +70,8 @@ EditionsTab::EditionsTab(bool readOnly, QWidget *parent)
     searchRow->addWidget(m_category);
     searchRow->addWidget(new QLabel(QStringLiteral("Формат:")));
     searchRow->addWidget(m_format);
+    if (!readOnly)
+        searchRow->addWidget(TutorialUi::showMeButton(QStringLiteral("upload")));
 
     m_table = new QTableWidget(0, ColumnCount);
     m_table->setHorizontalHeaderLabels({QStringLiteral("Заглавие"), QStringLiteral("Автор"),
@@ -94,8 +97,8 @@ EditionsTab::EditionsTab(bool readOnly, QWidget *parent)
         m_buttonRow->addWidget(upload);
         m_buttonRow->addWidget(m_edit);
         m_buttonRow->addWidget(m_delete);
-        auto *importCsv = new QPushButton(QStringLiteral("Внеси от CSV…"));
-        importCsv->setToolTip(QStringLiteral("Много издания наведнъж - по таблица от Excel"));
+        auto *importCsv = new QPushButton(QStringLiteral("Внеси списък…"));
+        importCsv->setToolTip(QStringLiteral("Много книги наведнъж: таблица в Excel + папка с файловете"));
         m_buttonRow->addWidget(importCsv);
         auto *scan = new QPushButton(QStringLiteral("Сканирай книга…"));
         scan->setToolTip(QStringLiteral("Снимки на хартиена книга с уеб камерата -> PDF с разпознат текст"));

@@ -1,5 +1,6 @@
 #include "categoriesdialog.h"
 
+#include "tutorialdialog.h"
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -57,6 +58,7 @@ CategoriesDialog::CategoriesDialog(QWidget *parent)
     buttonRow->addWidget(m_renameButton);
     buttonRow->addWidget(m_removeButton);
     buttonRow->addStretch();
+    buttonRow->addWidget(TutorialUi::showMeButton(QStringLiteral("categories")));
     buttonRow->addWidget(closeButton);
 
     auto *layout = new QVBoxLayout(this);

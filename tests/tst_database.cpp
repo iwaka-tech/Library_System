@@ -52,7 +52,7 @@ void TestDatabase::createsAllTables()
     while (query.next())
         tables.insert(query.value(0).toString());
 
-    const QSet<QString> expected{"categories", "materials", "readers", "loans", "librarians", "e_resources", "e_editions", "student_fields", "students", "student_values"};
+    const QSet<QString> expected{"categories", "materials", "readers", "loans", "librarians", "e_resources", "e_editions", "student_fields", "students", "student_values", "reading_sessions"};
     QCOMPARE(tables, expected);
 }
 

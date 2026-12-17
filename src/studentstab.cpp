@@ -2,6 +2,7 @@
 
 #include "profiledialog.h"
 
+#include "tutorialdialog.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -90,6 +91,7 @@ StudentsTab::StudentsTab(QWidget *parent)
     auto *top = new QHBoxLayout;
     top->addWidget(m_search, 1);
     top->addWidget(fieldsButton);
+    top->addWidget(TutorialUi::showMeButton(QStringLiteral("students")));
 
     m_table = new QTableWidget;
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
