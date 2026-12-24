@@ -3,12 +3,17 @@
 > **In English:** a desktop library management system built with C++17, Qt 6
 > and SQLite. It manages a digital library of e-books (EPUB, PDF, MOBI, …) with
 > metadata extraction, bulk import from a spreadsheet, webcam scanning with OCR
-> (Tesseract), configurable student profiles and reading statistics, and is
-> backed by 405 automated test cases. The interface is in Bulgarian.
+> that is checked page by page while you scan (Tesseract, cross-checked word by
+> word with a neural network that runs offline on the same computer),
+> configurable student profiles and reading statistics. A prototype web app for
+> students (Svelte PWA with a C++ HTTP server on the same database) adds a PDF
+> reader with on-device translation and speech, notes with quotes, live search in
+> scholarly databases and questions to the library, signed or anonymous. Backed by
+> 709 automated C++ test cases. The interface is in Bulgarian.
 
 Десктоп приложение за библиотекаря на дигитална библиотека: електронни
-издания, студентски профили и статистика за четенето. (Студентите ще
-ползват отделно приложение.) Курсов проект по дисциплината „Информационни системи“.
+издания, студентски профили и статистика за четенето. (Студентите ползват
+отделно уеб приложение.) Курсов проект по дисциплината „Информационни системи“.
 
 ![Таб „Материали“](docs/images/editions.png)
 
@@ -21,13 +26,23 @@
 - **Внасяне на много книги наведнъж:** таблица в Excel (CSV) + папка с
   файловете; преди внасяне се вижда кои редове са наред.
 - **Сканиране на хартиени книги:** снимки с уеб камерата → PDF с разпознат
-  текст (OCR), заглавие и автор от корицата ([настройка](docs/ocr.md)).
+  текст (OCR), заглавие и автор от корицата. Всяка страница се чете, докато
+  снимате следващата. Размазаната се хваща веднага. Прочетеното се проверява от
+  изкуствен интелект (невронна мрежа), а където двата прочита се разминават,
+  програмата пита. Всичко работи на компютъра, без интернет
+  ([подробности](docs/ocr.md)).
 - **Студенти:** библиотекарят задава полетата на профила (факултетен номер,
   специалност…), студентът ги попълва при първия вход.
 
-- **Статистика:** кои издания и категории се четат най-много и кога (по дни
-  от седмицата и часове), за период и по факултет, курс и форма на обучение;
-  експорт в CSV. Данните ще идват от студентското приложение.
+- **Статистика:** кои издания, автори и категории се четат най-много и кога
+  (по дни от седмицата и часове), за период и по факултет, курс и форма на
+  обучение; експорт в CSV. Не се пази кой студент какво чете. Данните идват от
+  [студентското приложение](docs/student-app.md).
+
+- **Архив:** при всяко стартиране данните се архивират сами (пазят се
+  последните 7 архива); ръчен архив на друг диск заедно с файловете на
+  книгите; възстановяване, което може да се върне назад
+  ([подробности](docs/backup.md)).
 
 - **Видео уроци:** бутон „▶ Покажи ми“ до всяка част и меню „Помощ → Видео
   уроци…“ ([кои видеа и къде](docs/tutorials.md)).
@@ -36,13 +51,15 @@
 
 ![Полета на студентския профил](docs/images/student_fields.png)
 
-### Запазено за студентското приложение
+### Студентското приложение (прототип)
 
-Програмата на библиотекаря засега е без вход. Кодът и тестовете за входа с
+Уеб приложение (`web/`) и сървър (`server/`) върху същата база: вход с
 университетски Google акаунт (@trakia-uni.bg, [настройка](docs/google-login.md)),
-за базите данни (Web of Science, Scopus, ProQuest Central Premium) и за
-попълването на профила са запазени и ще се ползват в студентското
-приложение.
+профил, каталог, четец с превод и бележки, търсене на живо в OpenAlex, PubMed,
+Scopus, Web of Science и ProQuest и „Питай библиотеката“ – с име или анонимно
+([подробности](docs/student-app.md)). Самата програма на библиотекаря засега е
+без вход.
+
 ### Основни правила
 
 | Правило | Стойност |
@@ -73,7 +90,7 @@ loans=true
 
 ## Технологии
 
-C++17 · Qt 6 (Widgets, SQL, Network, Multimedia, Print Support, Test; Core Private за ZIP) · SQLite · CMake · Tesseract OCR (по желание)
+C++17 · Qt 6 (Widgets, SQL, Network, Multimedia, Print Support, Test; Core Private за ZIP) · SQLite · CMake · Tesseract OCR · ONNX Runtime с невронната мрежа PP-OCRv5 за кирилица
 
 ## Стартиране
 
@@ -121,16 +138,19 @@ cmake --build build/release
 ctest --test-dir build/release --output-on-failure
 ```
 
-20 комплекта с 405 тестови случая (unit и интеграционни). Покритието на
-логиката е около 95 %. Подробности: [docs/testing.md](docs/testing.md).
+32 комплекта с 709 тестови случая (unit и интеграционни). Покритието на
+логиката е около 92 %. Подробности: [docs/testing.md](docs/testing.md).
 
 ## Структура
 
 ```
 src/     код: librarycore (логика и база данни) + прозорците
+server/  HTTP сървърът за студентското приложение
+web/     студентското уеб приложение (Svelte + TypeScript)
 sql/     схема на базата данни
 tests/   автоматични тестове (Qt Test)
 docs/    изисквания, тестване, диаграми
+models/  невронната мрежа, която проверява сканирания текст
 ```
 
 Логиката е отделена от интерфейса в библиотеката `librarycore`, която се
@@ -150,16 +170,20 @@ SQLite
 
 ## Документация
 
+- [docs/student-app.md](docs/student-app.md) – студентското уеб приложение и сървърът: пускане, API, тестове
+
 - [Задание](docs/zadanie.md)
 - [Изисквания и бизнес правила](docs/requirements.md)
 - [Тестване](docs/testing.md)
 - [Вход с Google (за студентското приложение)](docs/google-login.md)
 - [Сканиране и OCR](docs/ocr.md)
 - [Видео уроци](docs/tutorials.md)
+- [Архив и възстановяване](docs/backup.md)
 - Диаграми (PlantUML): [Use Case](docs/diagrams/use-case.puml), [ER](docs/diagrams/er.puml)
 
 ## Предстои
 
-- Онлайн сървър: качване на снимки от телефон чрез QR код, студентско приложение
-- Автоматичен архив и възстановяване на базата
+- Таб „Запитвания“, от който библиотекарят отговаря на въпросите на студентите
+- Студентско приложение: вход с Google (чака ИТ отдела), ключове за Scopus и Web of Science, EPUB, офлайн заем, HTTPS на сървъра на университета (прототипът е в `server/` и `web/`)
+- Качване на снимки от телефон чрез QR код
 - Готов за инсталиране пакет за Windows
