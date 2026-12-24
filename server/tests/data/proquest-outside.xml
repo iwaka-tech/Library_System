@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<diagnostics>
+<diagnostic xmlns="http://www.loc.gov/zing/srw/diagnostic/">
+<uri>info:srw/diagnostic/1/3</uri>
+<details></details>
+<message>Authentication failed: Authentication failed: IP,IP/[IP_NOT_FOUND, IP_NOT_FOUND]</message>
+</diagnostic>
+</diagnostics>

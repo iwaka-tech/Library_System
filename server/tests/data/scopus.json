@@ -1,0 +1,8 @@
+{"search-results":{"opensearch:totalResults":"137","entry":[
+  {"eid":"2-s2.0-1","dc:title":"Milk yield of <inf>local</inf> sheep","dc:creator":"Petrov I.",
+   "prism:publicationName":"Small Ruminant Notes","prism:coverDate":"2021-07-01","prism:doi":"10.5555/scopus.1",
+   "citedby-count":"12","subtype":"ar","subtypeDescription":"Article","openaccessFlag":true,
+   "link":[{"@ref":"self","@href":"https://api.elsevier.com/content/abstract/scopus_id/1"},
+           {"@ref":"scopus","@href":"https://www.scopus.com/inward/record.uri?partnerID=x&scp=1"}]},
+  {"eid":"2-s2.0-2","dc:title":"Second record","prism:coverDate":"2019-01-01","citedby-count":"0","subtype":"er",
+   "openaccess":"0","link":[]}]}}

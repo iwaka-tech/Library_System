@@ -1,0 +1,7 @@
+{"metadata":{"total":58,"page":1,"limit":20},"hits":[
+  {"uid":"WOS:0001","title":"Milk yield of local sheep","types":["Article","Early Access"],
+   "source":{"sourceTitle":"SMALL RUMINANT NOTES","publishYear":2021},
+   "names":{"authors":[{"displayName":"Petrov, Ivan"},{"displayName":"Ilieva, Maria"}]},
+   "links":{"record":"https://www.webofscience.com/wos/woscc/full-record/WOS:0001"},
+   "citations":[{"db":"WOK","count":15},{"db":"WOS","count":11}],
+   "identifiers":{"doi":"10.5555/scopus.1"}}]}

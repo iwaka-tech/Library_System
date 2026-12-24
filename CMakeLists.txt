@@ -89,6 +89,13 @@ qt_add_library(librarycore STATIC
     src/pagereader.cpp
     src/backup.h
     src/backup.cpp
+    src/bookmarks.h
+    src/bookmarks.cpp
+    src/notes.h
+    src/notes.cpp
+    src/inquiries.h
+    src/inquiries.cpp
+    src/secretkey.h
     src/readingstats.h
     src/readingstats.cpp
     src/tutorials.h
@@ -221,6 +228,7 @@ add_library_test(tst_searchablepdf)
 add_library_test(tst_pagereader)
 add_library_test(tst_pagecheck)
 add_library_test(tst_readingstats)
+add_library_test(tst_inquiries)
 add_library_test(tst_tutorials)
 add_library_test(tst_backup)
 # Тези тестове рисуват текст в изображение - нужни са истинските шрифтове на
@@ -236,3 +244,6 @@ add_library_test(tst_scanwidgets)
 target_sources(tst_scanwidgets PRIVATE src/pagelist.h src/pagelist.cpp src/reviewpanel.h src/reviewpanel.cpp
     src/visionsettingsdialog.h src/visionsettingsdialog.cpp)
 target_link_libraries(tst_scanwidgets PRIVATE Qt6::Widgets)
+
+# Сървърът за студентското уеб приложение (server/CMakeLists.txt).
+add_subdirectory(server)

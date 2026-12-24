@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<zs:searchRetrieveResponse xmlns:zs="http://www.loc.gov/zing/srw/"><zs:version>1.2</zs:version>
+<zs:numberOfRecords>4210</zs:numberOfRecords><zs:records><zs:record><zs:recordData>
+<record xmlns="http://www.loc.gov/MARC21/slim">
+ <controlfield tag="001">900001</controlfield>
+ <datafield tag="024" ind1="7" ind2=" "><subfield code="a">10.5555/pq.7</subfield><subfield code="2">doi</subfield></datafield>
+ <datafield tag="045" ind1="0" ind2="0"><subfield code="b">d20180301</subfield></datafield>
+ <datafield tag="100" ind1="1" ind2=" "><subfield code="a">Georgieva, Ana</subfield></datafield>
+ <datafield tag="245" ind1="1" ind2="0"><subfield code="a">Cheese &amp;amp; people</subfield></datafield>
+ <datafield tag="260" ind1=" " ind2=" "><subfield code="b">Invented Press</subfield><subfield code="c">Mar 1, 2018</subfield></datafield>
+ <datafield tag="513" ind1=" " ind2=" "><subfield code="a">Journal Article</subfield></datafield>
+ <datafield tag="520" ind1="3" ind2=" "><subfield code="a">About cheese.</subfield></datafield>
+ <datafield tag="700" ind1="1" ind2=" "><subfield code="a">Dimov, Petar</subfield></datafield>
+ <datafield tag="773" ind1="0" ind2=" "><subfield code="t">Journal of Invented Dairy</subfield><subfield code="g">vol. 3</subfield></datafield>
+ <datafield tag="856" ind1="4" ind2="1"><subfield code="3">Citation/Abstract</subfield><subfield code="u">https://www.proquest.com/docview/900001/abstract/embedded/x?source=fedsrch</subfield></datafield>
+ <datafield tag="856" ind1="4" ind2="0"><subfield code="3">Full Text - PDF</subfield><subfield code="u">https://www.proquest.com/docview/900001/fulltextPDF/embedded/x?source=fedsrch</subfield></datafield>
+</record></zs:recordData></zs:record></zs:records></zs:searchRetrieveResponse>
