@@ -23,6 +23,7 @@ public:
 
 private slots:
     void onTabChanged(int index);
+    void showBackups();
 
 private:
     // Показва ли се физическият фонд (settings.ini, по подразбиране не).

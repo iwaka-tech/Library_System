@@ -8,6 +8,7 @@ class QComboBox;
 class QDateEdit;
 class QHBoxLayout;
 class QLabel;
+class QPushButton;
 class QTableWidget;
 
 // Стълбовидна диаграма - нарисувана с QPainter (без отделна библиотека).
@@ -29,7 +30,8 @@ private:
     QList<int> m_values;
 };
 
-// Таб "Статистика": кои издания и категории четат студентите и кога.
+// Таб "Статистика": кои заглавия, автори и категории се четат и кога.
+// Без имена: базата не пази кой студент какво е чел (вж. readingstats.h).
 class StatisticsTab : public QWidget
 {
     Q_OBJECT
@@ -57,8 +59,10 @@ private:
     QString m_groupsSignature;        // за да не ги създаваме наново, ако полетата не са сменени
     QLabel *m_summary = nullptr;
     QLabel *m_empty = nullptr;
+    QPushButton *m_export = nullptr;
     QTableWidget *m_editions = nullptr;
-    QTableWidget *m_categories = nullptr;
+    QComboBox *m_groupBy = nullptr;   // какво показва дясната таблица: категории или автори
+    QTableWidget *m_groups = nullptr;
     BarChart *m_weekdays = nullptr;
     BarChart *m_hours = nullptr;
 };

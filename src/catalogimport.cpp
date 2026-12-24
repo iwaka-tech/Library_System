@@ -2,6 +2,7 @@
 
 #include "categoryrepository.h"
 #include "editionrepository.h"
+#include "reportexport.h"
 
 #include <QDir>
 #include <QFile>
@@ -267,10 +268,25 @@ int CatalogImport::importRows(QList<ImportRow> &rows, const EditionRepository &r
     return imported;
 }
 
-QString CatalogImport::templateCsv()
+QString CatalogImport::templateCsv(QChar delimiter)
 {
-    return QStringLiteral(
-        "файл;заглавие;автор;категория;година;isbn;издател;език;описание\r\n"
-        "Под игото.epub;Под игото;Иван Вазов;Художествена литература;1894;;;bg;\r\n"
-        "lekcii.pdf;Лекции по химия;;Учебници;2021;;Тракийски университет;bg;\"Лекции за 1 курс; включва упражнения\"\r\n");
+    const QList<QStringList> rows = {
+        {QStringLiteral("файл"), QStringLiteral("заглавие"), QStringLiteral("автор"), QStringLiteral("категория"),
+         QStringLiteral("година"), QStringLiteral("isbn"), QStringLiteral("издател"), QStringLiteral("език"),
+         QStringLiteral("описание")},
+        {QStringLiteral("Под игото.epub"), QStringLiteral("Под игото"), QStringLiteral("Иван Вазов"),
+         QStringLiteral("Художествена литература"), QStringLiteral("1894"), QString(), QString(),
+         QStringLiteral("bg"), QString()},
+        {QStringLiteral("lekcii.pdf"), QStringLiteral("Лекции по химия"), QString(), QStringLiteral("Учебници"),
+         QStringLiteral("2021"), QString(), QStringLiteral("Тракийски университет"), QStringLiteral("bg"),
+         QStringLiteral("Лекции за 1 курс; включва упражнения, тестове")},
+    };
+    QString csv;
+    for (const QStringList &row : rows) {
+        QStringList fields;
+        for (const QString &cell : row)
+            fields << ReportExport::csvField(cell, delimiter); // кавички само където трябва
+        csv += fields.join(delimiter) + QStringLiteral("\r\n");
+    }
+    return csv;
 }

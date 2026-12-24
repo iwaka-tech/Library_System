@@ -1,10 +1,19 @@
 #include "reportexport.h"
 
 #include <QSaveFile>
+#include <QSettings>
 
 namespace ReportExport {
 
-QString csvField(const QString &value)
+QChar systemCsvSeparator()
+{
+    // "List separator" от регионалните настройки на Windows. Qt (QLocale)
+    // не го дава, затова го четем от регистъра, където Windows го пази.
+    const QSettings region(QStringLiteral("HKEY_CURRENT_USER\\Control Panel\\International"), QSettings::NativeFormat);
+    return region.value(QStringLiteral("sList")).toString() == QLatin1String(",") ? QChar(u',') : CsvSeparator;
+}
+
+QString csvField(const QString &value, QChar separator)
 {
     QString field = value;
 
@@ -15,7 +24,7 @@ QString csvField(const QString &value)
     if (!field.isEmpty() && formulaStarts.contains(field.front()))
         field.prepend(QLatin1Char('\''));
 
-    const bool needsQuotes = field.contains(CsvSeparator) || field.contains(QLatin1Char('"'))
+    const bool needsQuotes = field.contains(separator) || field.contains(QLatin1Char('"'))
                              || field.contains(QLatin1Char('\n')) || field.contains(QLatin1Char('\r'));
     if (!needsQuotes)
         return field;
@@ -26,13 +35,13 @@ QString csvField(const QString &value)
 
 namespace {
 
-QString csvLine(const QStringList &cells)
+QString csvLine(const QStringList &cells, QChar separator)
 {
     QStringList fields;
     fields.reserve(cells.size());
     for (const QString &cell : cells)
-        fields << csvField(cell);
-    return fields.join(CsvSeparator) + QStringLiteral("\r\n");
+        fields << csvField(cell, separator);
+    return fields.join(separator) + QStringLiteral("\r\n");
 }
 
 QString formatDate(const QDate &date)
@@ -42,13 +51,13 @@ QString formatDate(const QDate &date)
 
 } // namespace
 
-QString toCsv(const Report &report)
+QString toCsv(const Report &report, QChar separator)
 {
     // Само таблицата - без заглавие и дата отгоре, за да може файлът
     // да се сортира и филтрира в Excel без допълнителна обработка.
-    QString csv = csvLine(report.headers);
+    QString csv = csvLine(report.headers, separator);
     for (const QStringList &row : report.rows)
-        csv += csvLine(row);
+        csv += csvLine(row, separator);
     return csv;
 }
 
@@ -63,7 +72,7 @@ bool saveCsv(const Report &report, const QString &filePath, QString *errorMessag
 
     static const QByteArray utf8Bom("\xEF\xBB\xBF");
     file.write(utf8Bom);
-    file.write(toCsv(report).toUtf8());
+    file.write(toCsv(report, systemCsvSeparator()).toUtf8());
 
     // commit() заменя целевия файл чак сега, след като всичко е записано.
     if (!file.commit()) {

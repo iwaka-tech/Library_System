@@ -372,7 +372,7 @@ void EditionsTab::scanBook()
         QMessageBox::warning(this, QStringLiteral("Сканиране"), error);
         return;
     }
-    // Разпознатото от корицата е по-важно от данните, които Tesseract записва в PDF.
+    // Полетата в прозореца се попълват от разпознатото на корицата.
     if (!cover.title.isEmpty())
         prepared->title = cover.title;
     if (!cover.author.isEmpty())

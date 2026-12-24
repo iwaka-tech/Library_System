@@ -1,6 +1,8 @@
 #include "mainwindow.h"
 
+#include "backupdialog.h"
 #include "editionstab.h"
+#include "filestore.h"
 #include "loanstab.h"
 #include "materialstab.h"
 #include "readerstab.h"
@@ -56,6 +58,10 @@ MainWindow::MainWindow(QWidget *parent)
     // отваряне на таб презареждаме данните му.
     connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::onTabChanged);
 
+    QMenu *data = menuBar()->addMenu(QStringLiteral("Данни"));
+    connect(data->addAction(QStringLiteral("Архив и възстановяване…")), &QAction::triggered, this,
+            &MainWindow::showBackups);
+
     // Меню "Помощ": всички видео уроци на едно място.
     QMenu *help = menuBar()->addMenu(QStringLiteral("Помощ"));
     connect(help->addAction(QStringLiteral("Видео уроци…")), &QAction::triggered, this,
@@ -64,6 +70,14 @@ MainWindow::MainWindow(QWidget *parent)
     // Къде е файлът на базата - полезно при архивиране и проверка.
     statusBar()->showMessage(QStringLiteral("База данни: %1")
                                  .arg(QDir::toNativeSeparators(QSqlDatabase::database().databaseName())));
+}
+
+void MainWindow::showBackups()
+{
+    BackupDialog dialog(Backup(Backup::defaultFolder(), FileStore::defaultRoot()), this);
+    // Другите табове се презареждат сами, когато бъдат отворени.
+    connect(&dialog, &BackupDialog::restored, this, [this] { onTabChanged(m_tabs->currentIndex()); });
+    dialog.exec();
 }
 
 bool MainWindow::loansFeatureEnabled()

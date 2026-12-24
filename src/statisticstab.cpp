@@ -122,7 +122,7 @@ StatisticsTab::StatisticsTab(QWidget *parent)
         d->setDisplayFormat(QStringLiteral("dd.MM.yyyy"));
         d->setDateRange(QDate(2000, 1, 1), QDate::currentDate());
     }
-    auto *exportButton = new QPushButton(QStringLiteral("Експорт в CSV…"));
+    m_export = new QPushButton(QStringLiteral("Експорт в CSV…"));
 
     auto *top = new QHBoxLayout;
     top->addWidget(new QLabel(QStringLiteral("Период:")));
@@ -132,23 +132,21 @@ StatisticsTab::StatisticsTab(QWidget *parent)
     top->addWidget(new QLabel(QStringLiteral("до")));
     top->addWidget(m_to);
     top->addStretch();
-    top->addWidget(exportButton);
+    top->addWidget(m_export);
     top->addWidget(TutorialUi::showMeButton(QStringLiteral("statistics")));
 
-    // Втори ред: филтрите по студенти - менютата се добавят в reloadGroups().
+    // Втори ред: филтрите по група студенти - менютата се добавят в reloadGroups().
     m_groupRow = new QHBoxLayout;
 
     m_summary = new QLabel;
     QFont big = m_summary->font();
     big.setPointSizeF(big.pointSizeF() * 1.15);
     m_summary->setFont(big);
-    m_empty = new QLabel(QStringLiteral(
-        "Още няма данни за този период. Статистиката се попълва, когато студентите четат "
-        "издания от студентското приложение."));
+    m_empty = new QLabel; // текстът зависи от причината - вж. updateView()
     m_empty->setWordWrap(true);
 
     m_editions = makeTable({QStringLiteral("Издание"), QStringLiteral("Автор"), QStringLiteral("Категория"),
-                            QStringLiteral("Четения"), QStringLiteral("Студенти"), QStringLiteral("Време")});
+                            QStringLiteral("Четения"), QStringLiteral("Време")});
     // Заглавието взима свободното място; авторът и категорията са с
     // фиксирана (но разтегляема с мишката) ширина - иначе заглавието се свива.
     m_editions->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -156,9 +154,10 @@ StatisticsTab::StatisticsTab(QWidget *parent)
         m_editions->horizontalHeader()->setSectionResizeMode(c, QHeaderView::Interactive);
         m_editions->setColumnWidth(c, 150);
     }
-    m_categories = makeTable({QStringLiteral("Категория"), QStringLiteral("Четения"), QStringLiteral("Студенти"),
-                              QStringLiteral("Време")});
-    m_categories->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_groupBy = new QComboBox;
+    m_groupBy->addItems({QStringLiteral("По категории"), QStringLiteral("По автори")});
+    m_groups = makeTable({QString(), QStringLiteral("Четения"), QStringLiteral("Време")});
+    m_groups->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
 
     QStringList hours;
     for (int h = 0; h < 24; ++h)
@@ -170,9 +169,9 @@ StatisticsTab::StatisticsTab(QWidget *parent)
 
     auto *grid = new QGridLayout;
     grid->addWidget(new QLabel(QStringLiteral("<b>Най-четени издания</b>")), 0, 0);
-    grid->addWidget(new QLabel(QStringLiteral("<b>По категории</b>")), 0, 1);
+    grid->addWidget(m_groupBy, 0, 1, Qt::AlignLeft);
     grid->addWidget(m_editions, 1, 0);
-    grid->addWidget(m_categories, 1, 1);
+    grid->addWidget(m_groups, 1, 1);
     grid->addWidget(m_weekdays, 2, 0, 1, 1);
     grid->addWidget(m_hours, 2, 1, 1, 1);
     grid->setColumnStretch(0, 3);
@@ -197,7 +196,8 @@ StatisticsTab::StatisticsTab(QWidget *parent)
             }
             updateView();
         });
-    connect(exportButton, &QPushButton::clicked, this, &StatisticsTab::exportCsv);
+    connect(m_groupBy, &QComboBox::currentIndexChanged, this, &StatisticsTab::updateView);
+    connect(m_export, &QPushButton::clicked, this, &StatisticsTab::exportCsv);
 
     reloadGroups();
     m_period->setCurrentIndex(LastMonth); // по подразбиране
@@ -320,10 +320,16 @@ void StatisticsTab::updateView()
     const StatsSummary s = m_stats.summary(filter, &error).value_or(StatsSummary{});
     if (!error.isEmpty())
         QMessageBox::warning(this, QStringLiteral("Статистика"), error);
-    m_summary->setText(QStringLiteral("Четения: <b>%1</b> &nbsp;·&nbsp; Студенти: <b>%2</b> &nbsp;·&nbsp; "
-                                      "Издания: <b>%3</b> &nbsp;·&nbsp; Време за четене: <b>%4</b>")
-                           .arg(s.sessions).arg(s.students).arg(s.editions).arg(ReadingStats::formatMinutes(s.minutes)));
+    m_summary->setText(QStringLiteral("Четения: <b>%1</b> &nbsp;·&nbsp; Издания: <b>%2</b> &nbsp;·&nbsp; "
+                                      "Време за четене: <b>%3</b>")
+                           .arg(s.sessions).arg(s.editions).arg(ReadingStats::formatMinutes(s.minutes)));
+    const bool tooSmall = m_stats.groupTooSmall(filter);
+    m_empty->setText(tooSmall ? QStringLiteral("В тази група има под %1 студенти. Статистика за нея не се показва, "
+                                               "за да не личи кой какво чете.").arg(ReadingStats::MinGroupSize)
+                              : QStringLiteral("Още няма данни за този избор. Статистиката се попълва, когато "
+                                               "студентите четат издания от студентското приложение."));
     m_empty->setVisible(s.sessions == 0);
+    m_export->setEnabled(!tooSmall);
 
     const QList<StatsRow> editions = m_stats.topEditions(filter, 50);
     m_editions->setSortingEnabled(false);
@@ -336,17 +342,19 @@ void StatisticsTab::updateView()
             m_editions->setItem(i, column, item);
         }
         m_editions->setItem(i, 3, number(r.sessions));
-        m_editions->setItem(i, 4, number(r.students));
-        m_editions->setItem(i, 5, text(ReadingStats::formatMinutes(r.minutes)));
+        m_editions->setItem(i, 4, text(ReadingStats::formatMinutes(r.minutes)));
     }
-    const QList<StatsRow> categories = m_stats.categories(filter);
-    m_categories->setRowCount(int(categories.size()));
-    for (int i = 0; i < categories.size(); ++i) {
-        const StatsRow &r = categories[i];
-        m_categories->setItem(i, 0, text(r.name));
-        m_categories->setItem(i, 1, number(r.sessions));
-        m_categories->setItem(i, 2, number(r.students));
-        m_categories->setItem(i, 3, text(ReadingStats::formatMinutes(r.minutes)));
+    const bool byAuthor = m_groupBy->currentIndex() == 1;
+    const QList<StatsRow> groups = byAuthor ? m_stats.authors(filter, 50) : m_stats.categories(filter);
+    m_groups->horizontalHeaderItem(0)->setText(byAuthor ? QStringLiteral("Автор") : QStringLiteral("Категория"));
+    m_groups->setRowCount(int(groups.size()));
+    for (int i = 0; i < groups.size(); ++i) {
+        const StatsRow &r = groups[i];
+        QTableWidgetItem *item = text(r.name);
+        item->setToolTip(r.name);
+        m_groups->setItem(i, 0, item);
+        m_groups->setItem(i, 1, number(r.sessions));
+        m_groups->setItem(i, 2, text(ReadingStats::formatMinutes(r.minutes)));
     }
     m_weekdays->setValues(m_stats.byWeekday(filter));
     m_hours->setValues(m_stats.byHour(filter));
@@ -369,11 +377,10 @@ void StatisticsTab::exportCsv()
             criteria << QStringLiteral("%1: %2").arg(combo->toolTip(), combo->currentText());
     report.criteria = criteria.join(QStringLiteral("; "));
     report.headers = {QStringLiteral("Издание"), QStringLiteral("Автор"), QStringLiteral("Категория"),
-                      QStringLiteral("Четения"), QStringLiteral("Студенти"), QStringLiteral("Минути")};
-    report.numericColumns = {3, 4, 5};
+                      QStringLiteral("Четения"), QStringLiteral("Минути")};
+    report.numericColumns = {3, 4};
     for (const StatsRow &r : m_stats.topEditions(filter, 0))
-        report.rows.append({r.name, r.author, r.category, QString::number(r.sessions), QString::number(r.students),
-                            QString::number(r.minutes)});
+        report.rows.append({r.name, r.author, r.category, QString::number(r.sessions), QString::number(r.minutes)});
     const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Експорт в CSV"),
                                                       ReportExport::suggestedFileName(report, QStringLiteral("csv")),
                                                       QStringLiteral("CSV (*.csv)"));

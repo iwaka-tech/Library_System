@@ -5,10 +5,14 @@
 // Програмата се стартира като отделен процес (QProcess) - така не се
 // налага да се компилира заедно с нашия код.
 
+#include "ocrwords.h"
+
+#include <QByteArray>
+#include <QImage>
 #include <QList>
 #include <QString>
-#include <QStringList>
 
+#include <atomic>
 #include <optional>
 
 // Един ред текст, разпознат от снимката.
@@ -31,16 +35,28 @@ struct CoverGuess
 
 namespace Ocr {
 
-// Езици за разпознаване: български + английски.
-inline const QString Languages = QStringLiteral("bul+eng");
-
 // Пътят до tesseract.exe: от settings.ini ([ocr] tesseract=...), от
 // стандартната папка за инсталиране или от PATH. Празен - ако го няма.
 QString findTesseract();
 
-// Анализира TSV изхода на Tesseract (таблица с всяка дума и мястото ѝ)
-// и я събира в редове.
-QList<OcrLine> parseTsv(const QString &tsv);
+// Как Tesseract да отдели буквите от хартията.
+enum class Light {
+    Even,  // една граница тъмно/светло за цялата страница - по-точно при равномерна светлина
+    Uneven // отделна граница за всяко място (метод на Sauvola) - чете и при сянка върху листа
+};
+
+// Прочита думите на една страница: два прочита (български и английски),
+// които вървят едновременно, и избор между тях (вж. ocrwords.h).
+// Бавно е (секунди) - вика се от отделна нишка. stop = true го прекъсва.
+std::optional<QList<OcrWord>> readWords(const QImage &page, Light light, QString *errorMessage,
+                                        const std::atomic_bool *stop = nullptr);
+
+// С колко градуса по часовниковата стрелка да се завърти страницата, за да
+// е изправена: 0, 90, 180 или 270. 0 - и когато не може да се познае.
+int rotationToUpright(const QImage &page, const std::atomic_bool *stop = nullptr);
+
+// Събира думите в редове, подредени отгоре надолу. Съвсем несигурните думи се пропускат.
+QList<OcrLine> linesOf(const QList<OcrWord> &words);
 
 // Познава заглавие, автор, ISBN и година от редовете:
 //  - ISBN: валиден ISBN-10/13 (с проверка на контролната цифра);
@@ -49,11 +65,11 @@ QList<OcrLine> parseTsv(const QString &tsv);
 // Не е сигурно - затова данните се показват за проверка преди запис.
 CoverGuess guessFromCover(const QList<OcrLine> &lines);
 
-// Разпознава редовете на една снимка.
-std::optional<QList<OcrLine>> recognizeLines(const QString &imagePath, QString *errorMessage);
+// Има ли я думата в българския или в английския речник на Tesseract?
+bool isKnownWord(const QString &text);
 
-// Създава PDF с текстов слой (може да се търси и копира текст) от снимки
-// на страници, подредени както са в списъка.
-bool makeSearchablePdf(const QStringList &imagePaths, const QString &outputPdf, QString *errorMessage);
+// Съдържанието на tessdata/pdf.ttf - шрифт с празни букви, с който Tesseract
+// записва невидимия текст в PDF. Ползва го и нашият SearchablePdf.
+QByteArray invisibleFont(QString *errorMessage);
 
 } // namespace Ocr

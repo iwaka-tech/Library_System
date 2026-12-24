@@ -3,17 +3,25 @@
 #include "isbn.h"
 
 #include <QDate>
+#include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QMap>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <climits>
+#include <memory>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -23,41 +31,156 @@ void setError(QString *errorMessage, const QString &text)
         *errorMessage = text;
 }
 
-// Стартира tesseract с аргументите (списък, а не команден ред - така
-// интервали и кавички в пътищата не могат да "разчупят" командата).
-// Tesseract под Windows не разбира пътища с кирилица (напр. потребител
-// "Иван" -> C:\Users\Иван\...). Затова работим в отделна временна папка
-// с латински имена на файловете и подаваме само имената, а не пълните пътища.
-bool runTesseract(const QStringList &arguments, const QString &workDir, int timeoutMs, QByteArray *output,
-                  QString *errorMessage)
+// Стартира няколко команди едновременно и ги изчаква.
+// Аргументите са списък, а не команден ред - така интервали и кавички в
+// пътищата не могат да "разчупят" командата.
+bool runAll(const QString &program, const QList<QStringList> &commands, const QString &workDir, int timeoutMs,
+            const std::atomic_bool *stop, QString *errorMessage)
 {
-    const QString exe = Ocr::findTesseract();
-    if (exe.isEmpty()) {
-        setError(errorMessage, QStringLiteral("Tesseract OCR не е намерен. Инсталирайте го (вж. docs/ocr.md) "
-                                              "или посочете пътя в settings.ini."));
-        return false;
+    // Един процес - една нишка. С повече нишки четенето не става по-бързо
+    // (измерено: около 2 секунди на страница и така, и така), а заема ядрата,
+    // които трябват на камерата и на другите страници.
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("OMP_THREAD_LIMIT"), QStringLiteral("1"));
+
+    std::vector<std::unique_ptr<QProcess>> processes;
+    for (const QStringList &arguments : commands) {
+        auto process = std::make_unique<QProcess>();
+        process->setWorkingDirectory(workDir);
+        process->setProcessEnvironment(environment);
+        process->start(program, arguments);
+        processes.push_back(std::move(process));
     }
-    QProcess process;
-    process.setWorkingDirectory(workDir);
-    process.start(exe, arguments);
-    if (!process.waitForStarted(10000)) {
-        setError(errorMessage, QStringLiteral("Tesseract не може да бъде стартиран:\n%1").arg(process.errorString()));
-        return false;
-    }
-    if (!process.waitForFinished(timeoutMs)) {
-        process.kill();
-        process.waitForFinished(3000);
-        setError(errorMessage, QStringLiteral("Разпознаването отне твърде дълго и беше прекъснато."));
-        return false;
-    }
-    if (output)
-        *output = process.readAllStandardOutput();
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        setError(errorMessage, QStringLiteral("Tesseract завърши с грешка:\n%1")
-                                   .arg(QString::fromLocal8Bit(process.readAllStandardError()).trimmed()));
-        return false;
+    const auto killAll = [&processes] {
+        for (auto &process : processes)
+            process->kill();
+        for (auto &process : processes)
+            process->waitForFinished(3000);
+    };
+    QElapsedTimer timer;
+    timer.start();
+    for (auto &process : processes) {
+        if (!process->waitForStarted(10000)) {
+            setError(errorMessage, QStringLiteral("%1 не може да бъде стартиран:\n%2")
+                                       .arg(QFileInfo(program).fileName(), process->errorString()));
+            killAll();
+            return false;
+        }
+        while (process->state() != QProcess::NotRunning && !process->waitForFinished(200)) {
+            const bool stopped = stop && *stop;
+            if (stopped || timer.elapsed() > timeoutMs) {
+                setError(errorMessage, stopped ? QStringLiteral("Разпознаването е прекъснато.")
+                                               : QStringLiteral("Разпознаването отне твърде дълго и беше прекъснато."));
+                killAll();
+                return false;
+            }
+        }
+        if (process->exitStatus() != QProcess::NormalExit || process->exitCode() != 0) {
+            setError(errorMessage, QStringLiteral("%1 завърши с грешка:\n%2")
+                                       .arg(QFileInfo(program).fileName(),
+                                            QString::fromLocal8Bit(process->readAllStandardError()).trimmed()));
+            killAll();
+            return false;
+        }
     }
     return true;
+}
+
+// Папката на Tesseract или празно + съобщение какво да се направи.
+QString requireTesseract(QString *errorMessage)
+{
+    const QString exe = Ocr::findTesseract();
+    if (exe.isEmpty())
+        setError(errorMessage, QStringLiteral("Tesseract OCR не е намерен. Инсталирайте го (вж. docs/ocr.md) "
+                                              "или посочете пътя в settings.ini."));
+    return exe;
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// Подготвя страницата за Tesseract и връща в какъв мащаб е записана.
+// Tesseract под Windows не разбира пътища с кирилица (напр. потребител
+// "Иван" -> C:\Users\Иван\...). Затова работим в отделна временна папка, а
+// на Tesseract подаваме само името на файла, а не пълния път.
+double writePage(const QImage &page, const QString &path, QString *errorMessage)
+{
+    // Дребните снимки (уеб камера) се увеличават - така грешките намаляват
+    // (измерено), а огромните (телефон) се смаляват, за да не се чака.
+    const int longEdge = std::max(page.width(), page.height());
+    const double scale = longEdge < 1600 ? 1.5 : longEdge > 3000 ? 3000.0 / longEdge : 1.0;
+    QImage prepared = page;
+    if (scale != 1.0)
+        prepared = page.scaled(qRound(page.width() * scale), qRound(page.height() * scale), Qt::IgnoreAspectRatio,
+                               Qt::SmoothTransformation);
+    // PGM = сивата снимка без компресия: пише се и се чете мигновено.
+    if (page.isNull() || !prepared.convertToFormat(QImage::Format_Grayscale8).save(path, "PGM")) {
+        setError(errorMessage, QStringLiteral("Снимката не може да бъде подготвена за разпознаване."));
+        return 0;
+    }
+    return scale;
+}
+
+// Думите от речника, който Tesseract носи със себе си за всеки език. Вадят се
+// веднъж, с двете помощни програми от неговата папка, и се пазят в кеша.
+// Няма ли ги (инсталирани са по избор), четенето работи и без речник.
+WordList loadWords(const QString &tesseract, const QString &language)
+{
+    const QDir folder = QFileInfo(tesseract).dir();
+    const QFileInfo model(folder.filePath(QStringLiteral("tessdata/%1.traineddata").arg(language)));
+    const QDir cache(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/ocr-words"));
+    const QFileInfo saved(cache.filePath(language + QStringLiteral(".txt")));
+    if (saved.exists() && saved.lastModified() > model.lastModified())
+        return WordList(readFile(saved.filePath()));
+
+    const QString extract = folder.filePath(QStringLiteral("combine_tessdata.exe"));
+    const QString toText = folder.filePath(QStringLiteral("dawg2wordlist.exe"));
+    QTemporaryDir work;
+    if (!model.exists() || !QFileInfo::exists(extract) || !QFileInfo::exists(toText) || !work.isValid())
+        return {};
+    const QString dawg = language + QStringLiteral(".lstm-word-dawg");
+    const QString letters = language + QStringLiteral(".lstm-unicharset");
+    const QString text = language + QStringLiteral(".txt");
+    if (!runAll(extract, {{QStringLiteral("-e"), model.filePath(), dawg, letters}}, work.path(), 30000, nullptr, nullptr)
+        || !runAll(toText, {{letters, dawg, text}}, work.path(), 30000, nullptr, nullptr))
+        return {};
+    const WordList words(readFile(work.filePath(text)));
+    if (!words.isEmpty() && cache.mkpath(QStringLiteral("."))) {
+        QSaveFile file(saved.filePath()); // записва се наведнъж - никога не остава половин файл
+        if (file.open(QIODevice::WriteOnly) && file.write(words.data()) == words.data().size())
+            file.commit();
+    }
+    return words;
+}
+
+struct Dictionaries
+{
+    WordList bulgarian;
+    WordList english;
+};
+
+// Зареждат се при първото четене. (Статична променлива във функция се създава
+// само веднъж, дори две нишки да я поискат едновременно.)
+const Dictionaries &dictionaries(const QString &tesseract)
+{
+    static const Dictionaries loaded{loadWords(tesseract, QStringLiteral("bul")),
+                                     loadWords(tesseract, QStringLiteral("eng"))};
+    return loaded;
+}
+
+// Големината на шрифта, позната от височината на реда. Самата височина лъже: в
+// "на човека" няма нито една висока буква, а в "ГРИЖИ" - нито една с опашка
+// надолу. Затова се смята каква част от шрифта заемат точно тези букви.
+double fontSize(const OcrLine &line)
+{
+    static const QRegularExpression tall(QStringLiteral("[\\p{Lu}\\dбфёйѝbdfhijklt]"));
+    static const QRegularExpression tail(QStringLiteral("[ДЦЩдцщруфQgjpqy]"));
+    const double above = tall.match(line.text).hasMatch() ? 0.72 : 0.52;
+    const double below = tail.match(line.text).hasMatch() ? 0.20 : 0;
+    return line.height / (above + below);
 }
 
 // Прилича ли редът на име на автор: 2-4 думи, всяка с главна буква, без цифри.
@@ -88,37 +211,33 @@ QString Ocr::findTesseract()
     return QStandardPaths::findExecutable(QStringLiteral("tesseract"));
 }
 
-QList<OcrLine> Ocr::parseTsv(const QString &tsv)
+bool Ocr::isKnownWord(const QString &text)
 {
-    // Колони: level page_num block_num par_num line_num word_num left top width height conf text
-    // level 5 = дума. Думите с еднакви block/par/line са на един ред.
-    struct Acc
+    const Dictionaries &known = dictionaries(findTesseract());
+    return OcrWords::isKnown(text, known.bulgarian) || OcrWords::isKnown(text, known.english);
+}
+
+QList<OcrLine> Ocr::linesOf(const QList<OcrWord> &words)
+{
+    struct Line
     {
         QStringList words;
         int height = 0;
         int top = INT_MAX;
     };
-    QMap<QString, Acc> lines; // ключът пази реда на появяване (блок/абзац/ред, допълнени с нули)
-    const QStringList rows = tsv.split(QLatin1Char('\n'));
-    for (const QString &row : rows) {
-        const QStringList c = row.split(QLatin1Char('\t'));
-        if (c.size() < 12 || c[0] != QLatin1String("5"))
+    QMap<int, Line> lines; // номер на ред -> думите в него
+    for (const OcrWord &word : words) {
+        if (word.confidence < 30)
             continue;
-        const QString text = c[11].trimmed();
-        if (text.isEmpty() || c[10].toDouble() < 30) // много несигурни думи пропускаме
-            continue;
-        const QString key = QStringLiteral("%1/%2/%3/%4")
-                                .arg(c[1].toInt(), 4, 10, QLatin1Char('0')).arg(c[2].toInt(), 4, 10, QLatin1Char('0'))
-                                .arg(c[3].toInt(), 4, 10, QLatin1Char('0')).arg(c[4].toInt(), 4, 10, QLatin1Char('0'));
-        Acc &acc = lines[key];
-        acc.words << text;
-        acc.height = qMax(acc.height, c[9].toInt());
-        acc.top = qMin(acc.top, c[7].toInt());
+        Line &line = lines[word.line];
+        line.words << word.text;
+        line.height = qMax(line.height, word.box.height());
+        line.top = qMin(line.top, word.box.top());
     }
     QList<OcrLine> result;
-    for (const Acc &acc : lines)
-        result.append({acc.words.join(QLatin1Char(' ')), acc.height, acc.top});
-    std::sort(result.begin(), result.end(), [](const OcrLine &a, const OcrLine &b) { return a.top < b.top; });
+    for (const Line &line : std::as_const(lines))
+        result.append({line.words.join(QLatin1Char(' ')), line.height, line.top});
+    std::stable_sort(result.begin(), result.end(), [](const OcrLine &a, const OcrLine &b) { return a.top < b.top; });
     return result;
 }
 
@@ -157,13 +276,14 @@ CoverGuess Ocr::guessFromCover(const QList<OcrLine> &lines)
     }
     if (candidates.isEmpty())
         return guess;
-    const int maxHeight = std::max_element(candidates.begin(), candidates.end(),
-                                           [](const OcrLine &a, const OcrLine &b) { return a.height < b.height; })->height;
+    double largest = 0;
+    for (const OcrLine &line : std::as_const(candidates))
+        largest = std::max(largest, fontSize(line));
     // Заглавие: съседните редове с шрифт поне 80% от най-големия.
     QStringList title;
     QList<int> titleIndexes;
     for (int i = 0; i < candidates.size(); ++i) {
-        if (candidates[i].height * 10 >= maxHeight * 8) {
+        if (fontSize(candidates[i]) >= largest * 0.8) {
             if (!titleIndexes.isEmpty() && titleIndexes.last() != i - 1)
                 break; // само една поредица от редове
             title << candidates[i].text.simplified();
@@ -176,7 +296,7 @@ CoverGuess Ocr::guessFromCover(const QList<OcrLine> &lines)
     for (int i = 0; i < candidates.size(); ++i) {
         if (titleIndexes.contains(i) || !looksLikeName(candidates[i].text.simplified()))
             continue;
-        if (best < 0 || candidates[i].height > candidates[best].height)
+        if (best < 0 || fontSize(candidates[i]) > fontSize(candidates[best]))
             best = i;
     }
     if (best >= 0)
@@ -184,63 +304,67 @@ CoverGuess Ocr::guessFromCover(const QList<OcrLine> &lines)
     return guess;
 }
 
-std::optional<QList<OcrLine>> Ocr::recognizeLines(const QString &imagePath, QString *errorMessage)
+std::optional<QList<OcrWord>> Ocr::readWords(const QImage &page, Light light, QString *errorMessage,
+                                             const std::atomic_bool *stop)
 {
+    const QString exe = requireTesseract(errorMessage);
+    if (exe.isEmpty())
+        return std::nullopt;
     QTemporaryDir work;
-    if (!QFile::copy(imagePath, work.filePath(QStringLiteral("image.png")))) {
-        setError(errorMessage, QStringLiteral("Снимката не може да бъде прочетена: %1").arg(imagePath));
+    const double scale = writePage(page, work.filePath(QStringLiteral("page.pgm")), errorMessage);
+    if (scale == 0)
         return std::nullopt;
+
+    // tesseract page.pgm bul -l bul … tsv  ->  bul.tsv
+    QList<QStringList> commands;
+    for (const QString &language : {QStringLiteral("bul"), QStringLiteral("eng")}) {
+        QStringList arguments{QStringLiteral("page.pgm"), language, QStringLiteral("-l"), language};
+        if (light == Light::Uneven)
+            arguments << QStringLiteral("-c") << QStringLiteral("thresholding_method=2");
+        commands << (arguments << QStringLiteral("tsv"));
     }
-    QByteArray output;
-    // "stdout" = резултатът да се отпечата, а не да се запише във файл.
-    if (!runTesseract({QStringLiteral("image.png"), QStringLiteral("stdout"), QStringLiteral("-l"), Languages,
-                       QStringLiteral("tsv")},
-                      work.path(), 120000, &output, errorMessage))
+    if (!runAll(exe, commands, work.path(), 120000, stop, errorMessage))
         return std::nullopt;
-    return parseTsv(QString::fromUtf8(output));
+
+    const Dictionaries &known = dictionaries(exe);
+    QList<OcrWord> words = OcrWords::choose(OcrWords::parse(QString::fromUtf8(readFile(work.filePath(QStringLiteral("bul.tsv"))))),
+                                            OcrWords::parse(QString::fromUtf8(readFile(work.filePath(QStringLiteral("eng.tsv"))))),
+                                            known.bulgarian, known.english);
+    // Обратно в пикселите на подадената снимка.
+    for (OcrWord &word : words)
+        word.box = QRect(qRound(word.box.x() / scale), qRound(word.box.y() / scale), qRound(word.box.width() / scale),
+                         qRound(word.box.height() / scale));
+    return words;
 }
 
-bool Ocr::makeSearchablePdf(const QStringList &imagePaths, const QString &outputPdf, QString *errorMessage)
+int Ocr::rotationToUpright(const QImage &page, const std::atomic_bool *stop)
 {
-    if (imagePaths.isEmpty()) {
-        setError(errorMessage, QStringLiteral("Няма снимки на страници."));
-        return false;
-    }
-    // Tesseract приема текстов файл със списък от изображения (по едно на ред)
-    // и прави от тях един PDF с по една страница за всяко. Снимките се
-    // копират като p0001.png, p0002.png… (вж. runTesseract за кирилицата).
+    const QString exe = requireTesseract(nullptr);
     QTemporaryDir work;
-    QByteArray list;
-    for (int i = 0; i < imagePaths.size(); ++i) {
-        const QString name = QStringLiteral("p%1.%2").arg(i + 1, 4, 10, QLatin1Char('0'))
-                                 .arg(QFileInfo(imagePaths[i]).suffix().toLower());
-        if (!QFile::copy(imagePaths[i], work.filePath(name))) {
-            setError(errorMessage, QStringLiteral("Снимката не може да бъде прочетена: %1").arg(imagePaths[i]));
-            return false;
-        }
-        list += name.toLatin1() + '\n';
-    }
-    QFile listFile(work.filePath(QStringLiteral("pages.txt")));
-    if (!listFile.open(QIODevice::WriteOnly) || listFile.write(list) != list.size()) {
-        setError(errorMessage, listFile.errorString());
-        return false;
-    }
-    listFile.close();
-    // По минута на страница - достатъчно и за бавен компютър.
-    // Tesseract добавя ".pdf" към името "book" сам.
-    if (!runTesseract({QStringLiteral("pages.txt"), QStringLiteral("book"), QStringLiteral("-l"), Languages,
-                       QStringLiteral("pdf")},
-                      work.path(), 60000 * int(imagePaths.size()) + 30000, nullptr, errorMessage))
-        return false;
-    const QString result = work.filePath(QStringLiteral("book.pdf"));
-    if (!QFileInfo::exists(result)) {
-        setError(errorMessage, QStringLiteral("Tesseract не създаде PDF файл."));
-        return false;
-    }
-    QFile::remove(outputPdf);
-    if (!QFile::copy(result, outputPdf)) {
-        setError(errorMessage, QStringLiteral("PDF файлът не може да бъде записан в %1.").arg(outputPdf));
-        return false;
-    }
-    return true;
+    if (exe.isEmpty() || writePage(page, work.filePath(QStringLiteral("page.pgm")), nullptr) == 0)
+        return 0;
+    // --psm 0 = само посоката и азбуката, без четене. Резултатът е в page.osd.
+    if (!runAll(exe, {{QStringLiteral("page.pgm"), QStringLiteral("page"), QStringLiteral("--psm"), QStringLiteral("0"),
+                       QStringLiteral("-l"), QStringLiteral("osd")}},
+                work.path(), 60000, stop, nullptr))
+        return 0;
+    const QString text = QString::fromUtf8(readFile(work.filePath(QStringLiteral("page.osd"))));
+    static const QRegularExpression rotate(QStringLiteral("Rotate:\\s*(\\d+)"));
+    static const QRegularExpression confidence(QStringLiteral("Orientation confidence:\\s*([\\d.]+)"));
+    // Под 2 е по-скоро налучкване: верните отговори в пробите бяха над 7.
+    if (confidence.match(text).captured(1).toDouble() < 2)
+        return 0;
+    return rotate.match(text).captured(1).toInt() % 360;
+}
+
+QByteArray Ocr::invisibleFont(QString *errorMessage)
+{
+    const QString exe = requireTesseract(errorMessage);
+    if (exe.isEmpty())
+        return {};
+    const QString path = QFileInfo(exe).dir().filePath(QStringLiteral("tessdata/pdf.ttf"));
+    const QByteArray font = readFile(path);
+    if (font.isEmpty())
+        setError(errorMessage, QStringLiteral("Липсва файлът %1. Инсталирайте Tesseract отново.").arg(QDir::toNativeSeparators(path)));
+    return font;
 }

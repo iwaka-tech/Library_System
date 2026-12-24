@@ -67,8 +67,28 @@ qt_add_library(librarycore STATIC
     src/catalogimport.cpp
     src/studentrepository.h
     src/studentrepository.cpp
+    src/ocrwords.h
+    src/ocrwords.cpp
     src/ocr.h
     src/ocr.cpp
+    src/pagecheck.h
+    src/pagecheck.cpp
+    src/onnxmodel.h
+    src/onnxmodel.cpp
+    src/neuralreader.h
+    src/neuralreader.cpp
+    src/visionsettings.h
+    src/visionsettings.cpp
+    src/visionclient.h
+    src/visionclient.cpp
+    src/ocrcompare.h
+    src/ocrcompare.cpp
+    src/searchablepdf.h
+    src/searchablepdf.cpp
+    src/pagereader.h
+    src/pagereader.cpp
+    src/backup.h
+    src/backup.cpp
     src/readingstats.h
     src/readingstats.cpp
     src/tutorials.h
@@ -79,6 +99,10 @@ target_include_directories(librarycore PUBLIC src)
 # Qt6::CorePrivate - заради QZipReader (четене на EPUB/DOCX/ODT, които са ZIP).
 # Това е вътрешен клас на Qt - може да се промени в нова версия на Qt.
 target_link_libraries(librarycore PUBLIC Qt6::Core Qt6::CorePrivate Qt6::Gui Qt6::Sql Qt6::Network)
+if(WIN32)
+    # DPAPI - шифроването на API ключа за Google Vision (src/visionsettings.cpp).
+    target_link_libraries(librarycore PUBLIC crypt32)
+endif()
 
 # schema.sql се вгражда в самата програма като ресурс (":/sql/schema.sql"),
 # така че .exe файлът не зависи от външен .sql файл.
@@ -86,6 +110,13 @@ qt_add_resources(librarycore "schema"
     PREFIX "/"
     FILES sql/schema.sql sql/seed.sql sql/seed_resources.sql sql/seed_student_fields.sql
 )
+
+# Невронната мрежа, която проверява сканираните страници (src/neuralreader.h).
+# За разлика от schema.sql не се вгражда в .exe файла, а стои до него: така
+# може да се смени с по-нова, без програмата да се компилира отново.
+foreach(file model.onnx letters.txt LICENSE)
+    configure_file(models/ocr-cyrillic/${file} ${CMAKE_BINARY_DIR}/models/ocr-cyrillic/${file} COPYONLY)
+endforeach()
 
 # ---------------------------------------------------------------------
 # Приложението (графичният интерфейс).
@@ -133,10 +164,18 @@ qt_add_executable(LibrarySystem WIN32
     src/studentstab.cpp
     src/scandialog.h
     src/scandialog.cpp
+    src/pagelist.h
+    src/pagelist.cpp
+    src/reviewpanel.h
+    src/reviewpanel.cpp
+    src/visionsettingsdialog.h
+    src/visionsettingsdialog.cpp
     src/statisticstab.h
     src/statisticstab.cpp
     src/tutorialdialog.h
     src/tutorialdialog.cpp
+    src/backupdialog.h
+    src/backupdialog.cpp
 )
 # Multimedia - уеб камерата при сканиране на книги.
 target_link_libraries(LibrarySystem PRIVATE librarycore Qt6::Widgets Qt6::PrintSupport Qt6::Multimedia Qt6::MultimediaWidgets)
@@ -175,13 +214,25 @@ add_library_test(tst_editions)
 add_library_test(tst_catalogimport)
 add_library_test(tst_studentrepository)
 add_library_test(tst_ocr)
+add_library_test(tst_ocrcompare)
+add_library_test(tst_neuralreader)
+add_library_test(tst_vision)
+add_library_test(tst_searchablepdf)
+add_library_test(tst_pagereader)
+add_library_test(tst_pagecheck)
 add_library_test(tst_readingstats)
 add_library_test(tst_tutorials)
-# tst_ocr рисува текст в изображение - нужни са истинските шрифтове на
+add_library_test(tst_backup)
+# Тези тестове рисуват текст в изображение - нужни са истинските шрифтове на
 # Windows, а платформата offscreen ги няма. (Изображението не се показва.)
-set_tests_properties(tst_ocr PROPERTIES ENVIRONMENT_MODIFICATION
+set_tests_properties(tst_ocr tst_pagecheck tst_neuralreader PROPERTIES ENVIRONMENT_MODIFICATION
     "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_QPA_PLATFORM=set:windows")
 
 # Тест за клетката с дата от прозорците - иска и Qt Widgets.
 add_library_test(tst_datetableitem)
 target_link_libraries(tst_datetableitem PRIVATE Qt6::Widgets)
+# Частите на прозореца за сканиране, които работят и без камера.
+add_library_test(tst_scanwidgets)
+target_sources(tst_scanwidgets PRIVATE src/pagelist.h src/pagelist.cpp src/reviewpanel.h src/reviewpanel.cpp
+    src/visionsettingsdialog.h src/visionsettingsdialog.cpp)
+target_link_libraries(tst_scanwidgets PRIVATE Qt6::Widgets)

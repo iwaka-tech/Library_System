@@ -3,6 +3,8 @@
 #include <QString>
 #include <QStringList>
 
+class QSqlDatabase;
+
 // Отговаря за връзката със SQLite базата данни:
 //   - отваря (или създава) файла на базата;
 //   - включва проверката на външните ключове (PRAGMA foreign_keys);
@@ -33,8 +35,19 @@ public:
     // Публична е, за да може да се тества.
     static QStringList splitSqlScript(const QString &script);
 
+    // Номерът на последната промяна по данните (вж. migrateData). База с
+    // по-голям номер е създадена с по-нова версия на програмата.
+    static constexpr int DataVersion = 2;
+
+    // Довежда базата в тази връзка до текущата версия: създава липсващите
+    // таблици, добавя новите колони и прави еднократните промени по данните.
+    // open() я вика сама; отделна е, за да може и стар архив да се обнови,
+    // преди да бъде възстановен (вж. backup.h).
+    static bool upgrade(const QSqlDatabase &db, QString *errorMessage);
+
 private:
-    static bool createSchema(QString *errorMessage);
-    static bool addMissingColumns(QString *errorMessage);
-    static bool hasColumn(const QString &table, const QString &column);
+    static bool createSchema(QSqlDatabase db, QString *errorMessage);
+    static bool addMissingColumns(const QSqlDatabase &db, QString *errorMessage);
+    static bool migrateData(QSqlDatabase db, QString *errorMessage);
+    static bool hasColumn(const QSqlDatabase &db, const QString &table, const QString &column);
 };

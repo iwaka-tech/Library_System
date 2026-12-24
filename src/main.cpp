@@ -1,4 +1,7 @@
+#include "backup.h"
+#include "backupdialog.h"
 #include "database.h"
+#include "filestore.h"
 #include "mainwindow.h"
 
 #include <QApplication>
@@ -11,12 +14,29 @@ int main(int argc, char *argv[])
     // Името определя папката за данни (вж. Database::defaultFilePath).
     QApplication::setApplicationName(QStringLiteral("LibrarySystem"));
 
-    // Без база данни програмата няма смисъл - при грешка показваме
-    // съобщение и излизаме, вместо да продължим с "наполовина" работеща система.
-    QString error;
-    if (!Database::open(Database::defaultFilePath(), &error)) {
-        QMessageBox::critical(nullptr, QStringLiteral("Грешка при отваряне на базата"), error);
+    // Архивът е ПРЕДИ отварянето: Database::open може да обнови таблиците до
+    // нова версия и искаме копие и отпреди това.
+    const QString databasePath = Database::defaultFilePath();
+    const Backup backup(Backup::defaultFolder(), FileStore::defaultRoot());
+    QString backupError, error;
+    const bool saved = backup.createAutomatic(databasePath, &backupError);
+    // Неуспешен архив: пълен диск ли е или самата база е повредена?
+    const bool healthy = saved || Backup::isHealthy(databasePath, &error);
+
+    bool opened = healthy && Database::open(databasePath, &error);
+    if (!opened)
+        opened = BackupUi::offerRecovery(backup, databasePath, error);
+    // Леко повредена база понякога още се отваря - ако библиотекарят е отказал
+    // възстановяването (или няма архив), поне да може да си види данните.
+    if (!opened && !healthy)
+        opened = Database::open(databasePath, &error);
+    // Без база данни програмата няма смисъл - излизаме, вместо да
+    // продължим с "наполовина" работеща система.
+    if (!opened)
         return 1;
+    if (!saved && healthy) {
+        QMessageBox::warning(nullptr, QStringLiteral("Архив"),
+                             QStringLiteral("Автоматичният архив не беше направен.\n\n%1").arg(backupError));
     }
 
     // Това е програмата на библиотекаря - засега без вход (решение от

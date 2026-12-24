@@ -1,6 +1,7 @@
 #include "catalogimportdialog.h"
 
 #include "editionrepository.h"
+#include "reportexport.h"
 
 #include "tutorialdialog.h"
 #include <QApplication>
@@ -125,7 +126,8 @@ void CatalogImportDialog::showRows()
     m_table->resizeColumnsToContents();
     m_table->horizontalHeader()->setSectionResizeMode(ColStatus, QHeaderView::Stretch);
     m_importButton->setEnabled(ready > 0);
-    m_importButton->setText(QStringLiteral("4. Внеси %1 книги").arg(ready));
+    m_importButton->setText(ready == 1 ? QStringLiteral("4. Внеси 1 книга")
+                                       : QStringLiteral("4. Внеси %1 книги").arg(ready));
     m_summary->setText(done > 0 ? QStringLiteral("Внесени: %1. С грешка: %2.").arg(done).arg(m_rows.size() - done)
                                 : QStringLiteral("Книги в таблицата: %1. Ще се внесат: %2. С проблем: %3.%4")
                                       .arg(m_rows.size()).arg(ready).arg(m_rows.size() - ready)
@@ -151,6 +153,6 @@ void CatalogImportDialog::saveTemplate()
         return;
     QFile file(path);
     // UTF-8 с BOM - така Excel разпознава кирилицата.
-    if (!file.open(QIODevice::WriteOnly) || file.write("\xEF\xBB\xBF" + CatalogImport::templateCsv().toUtf8()) < 0)
+    if (!file.open(QIODevice::WriteOnly) || file.write("\xEF\xBB\xBF" + CatalogImport::templateCsv(ReportExport::systemCsvSeparator()).toUtf8()) < 0)
         QMessageBox::warning(this, windowTitle(), QStringLiteral("Файлът не може да бъде записан."));
 }

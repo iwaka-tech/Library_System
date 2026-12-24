@@ -26,6 +26,7 @@ private slots:
     void rowErrorsAreReported();
     void missingFileColumnIsRejected();
     void newCategoryIsCreatedOnce();
+    void templateIsValidCsv_data();
     void templateIsValidCsv();
 
 private:
@@ -171,14 +172,25 @@ void TestCatalogImport::newCategoryIsCreatedOnce()
     QCOMPARE(rows[0].edition.categoryId, rows[1].edition.categoryId);
 }
 
+void TestCatalogImport::templateIsValidCsv_data()
+{
+    QTest::addColumn<QChar>("delimiter");
+    QTest::newRow("bg Windows") << QChar(';');
+    QTest::newRow("en-US Windows") << QChar(',');
+}
+
 void TestCatalogImport::templateIsValidCsv()
 {
-    const QList<QStringList> rows = CatalogImport::parseCsv(CatalogImport::templateCsv(), QLatin1Char(';'));
+    QFETCH(QChar, delimiter);
+    const QString csv = CatalogImport::templateCsv(delimiter);
+    QCOMPARE(CatalogImport::detectDelimiter(csv.section('\n', 0, 0)), delimiter); // програмата го познава сама
+    const QList<QStringList> rows = CatalogImport::parseCsv(csv, delimiter);
     QCOMPARE(rows.size(), 3);
     QCOMPARE(rows.first().first(), QStringLiteral("файл"));
     for (const QStringList &row : rows)
         QCOMPARE(row.size(), 9);
-    QVERIFY(rows[2][8].contains(';')); // описание с ; в кавички
+    // описание с ; и , - кавичките го пазят цяло и при двата разделителя
+    QCOMPARE(rows[2][8], QStringLiteral("Лекции за 1 курс; включва упражнения, тестове"));
 }
 
 QTEST_GUILESS_MAIN(TestCatalogImport)

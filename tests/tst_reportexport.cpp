@@ -16,6 +16,7 @@ private slots:
     void csvField_data();
     void csvField();
     void toCsv_headerAndRows();
+    void toCsv_commaSeparator();
     void saveCsv_writesUtf8WithBom();
     void saveCsv_badPathGivesError();
     void toHtml_escapesText();
@@ -76,6 +77,16 @@ void TestReportExport::toCsv_headerAndRows()
                                  "\"Тютюн; том 1\";0\r\n"));
 }
 
+// Excel с американски регионални настройки очаква запетая.
+void TestReportExport::toCsv_commaSeparator()
+{
+    QCOMPARE(ReportExport::toCsv(sampleReport(), ','), QStringLiteral("Заглавие,Просрочие (дни)\r\n"
+                                                                     "Под игото,5\r\n"
+                                                                     "Тютюн; том 1,0\r\n"));
+    QCOMPARE(ReportExport::csvField(QStringLiteral("а, б"), ','), QStringLiteral("\"а, б\""));
+    QVERIFY(ReportExport::systemCsvSeparator() == ';' || ReportExport::systemCsvSeparator() == ',');
+}
+
 void TestReportExport::saveCsv_writesUtf8WithBom()
 {
     QTemporaryDir dir;
@@ -89,7 +100,8 @@ void TestReportExport::saveCsv_writesUtf8WithBom()
     QVERIFY(file.open(QIODevice::ReadOnly));
     const QByteArray bytes = file.readAll();
     QVERIFY(bytes.startsWith("\xEF\xBB\xBF"));
-    QCOMPARE(QString::fromUtf8(bytes.mid(3)), ReportExport::toCsv(sampleReport()));
+    QCOMPARE(QString::fromUtf8(bytes.mid(3)),
+             ReportExport::toCsv(sampleReport(), ReportExport::systemCsvSeparator()));
 }
 
 void TestReportExport::saveCsv_badPathGivesError()

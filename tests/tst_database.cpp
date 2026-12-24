@@ -6,7 +6,9 @@
 
 #include <QSet>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -26,6 +28,8 @@ private slots:
     void foreignKeysAreEnabled();
     void openingTwiceKeepsData();
     void upgradesDatabaseFromOlderVersion();
+    void newFacultyIsAddedOnlyOnce();
+    void readingSessionsBecomeAnonymous();
     void splitIgnoresSemicolonsInComments();
     void cannotLoanBorrowedMaterial();
     void canLoanAgainAfterReturn();
@@ -52,7 +56,7 @@ void TestDatabase::createsAllTables()
     while (query.next())
         tables.insert(query.value(0).toString());
 
-    const QSet<QString> expected{"categories", "materials", "readers", "loans", "librarians", "e_resources", "e_editions", "student_fields", "students", "student_values", "reading_sessions"};
+    const QSet<QString> expected{"categories", "materials", "readers", "loans", "librarians", "e_resources", "e_editions", "student_fields", "students", "student_values", "reading_sessions", "reading_session_groups", "reading_progress", "bookmarks", "notes", "note_quotes", "inquiries", "inquiry_messages", "api_sessions"};
     QCOMPARE(tables, expected);
 }
 
@@ -128,6 +132,105 @@ void TestDatabase::upgradesDatabaseFromOlderVersion()
 
     query.finish();
     Database::close();
+}
+
+// Еднократна промяна по данните (PRAGMA user_version): старата база
+// получава новия факултет, но ако библиотекарят го махне, той не се връща.
+void TestDatabase::newFacultyIsAddedOnlyOnce()
+{
+    Database::close(); // init() е отворил база в паметта
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("faculty.db"));
+    const QString faculty = QStringLiteral("Факултет „Дигитални и зелени технологии“");
+    auto options = [] {
+        QSqlQuery q(QStringLiteral("SELECT options FROM student_fields WHERE label = 'Факултет'"));
+        return q.next() ? q.value(0).toString().split(QLatin1Char('\n')) : QStringList();
+    };
+    auto removeFaculty = [&](int version) {
+        QStringList list = options();
+        list.removeAll(faculty);
+        QSqlQuery q;
+        q.prepare(QStringLiteral("UPDATE student_fields SET options = ? WHERE label = 'Факултет'"));
+        q.addBindValue(list.join(QLatin1Char('\n')));
+        QVERIFY(q.exec());
+        QVERIFY(q.exec(QStringLiteral("PRAGMA user_version = %1").arg(version)));
+    };
+    QString error;
+
+    // Нова база: факултетът е от началните данни, точно веднъж.
+    QVERIFY2(Database::open(path, &error), qPrintable(error));
+    QCOMPARE(options().count(faculty), 1);
+
+    // "Стара" база (версия 0, без факултета) -> добавя се.
+    removeFaculty(0);
+    Database::close();
+    QVERIFY2(Database::open(path, &error), qPrintable(error));
+    QCOMPARE(options().count(faculty), 1);
+    QCOMPARE(options().last(), faculty);
+
+    // Библиотекарят го маха (версията вече е 1) -> не се връща.
+    removeFaculty(1);
+    Database::close();
+    QVERIFY2(Database::open(path, &error), qPrintable(error));
+    QCOMPARE(options().count(faculty), 0);
+}
+
+// Промяна 2: старите сесии четене губят имейла на студента, но остават
+// в статистиката заедно с групата му.
+void TestDatabase::readingSessionsBecomeAnonymous()
+{
+    Database::close();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("named.db"));
+    QString error;
+    QVERIFY2(Database::open(path, &error), qPrintable(error));
+    // Връщаме таблицата във вида ѝ от версия 1 и записваме две сесии.
+    for (const char *sql : {
+             "DROP TABLE reading_session_groups",
+             "DROP TABLE reading_sessions",
+             "CREATE TABLE reading_sessions (id INTEGER PRIMARY KEY,"
+             " student_email TEXT NOT NULL REFERENCES students(email) ON DELETE CASCADE,"
+             " edition_id INTEGER NOT NULL REFERENCES e_editions(id) ON DELETE CASCADE,"
+             " started_at TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0, client_id TEXT)",
+             "INSERT INTO e_editions (id, title, file_name, format, file_size, sha256)"
+             " VALUES (1, 'Химия', 'f.pdf', 'pdf', 10, printf('%064d', 1))",
+             "INSERT INTO students (email) VALUES ('maria@trakia-uni.bg'), ('ivan@trakia-uni.bg')",
+             "INSERT INTO student_values SELECT 'maria@trakia-uni.bg', id, '2' FROM student_fields WHERE label = 'Курс'",
+             "INSERT INTO student_values SELECT 'maria@trakia-uni.bg', id, '2101' FROM student_fields"
+             " WHERE label = 'Факултетен номер'",
+             "INSERT INTO reading_sessions VALUES (7, 'maria@trakia-uni.bg', 1, '2026-12-01T10:47:12', 30, 'abc')",
+             "INSERT INTO reading_sessions VALUES (8, 'ivan@trakia-uni.bg', 1, '2026-12-02T09:00:00', 5, NULL)",
+             "PRAGMA user_version = 1"}) {
+        QSqlQuery q;
+        QVERIFY2(q.exec(QString::fromUtf8(sql)), qPrintable(q.lastError().text()));
+    }
+    Database::close();
+
+    for (int i = 0; i < 2; ++i) { // второто отваряне не променя нищо
+        QVERIFY2(Database::open(path, &error), qPrintable(error));
+        {
+            QSqlQuery q(QStringLiteral("SELECT * FROM reading_sessions ORDER BY id"));
+            QCOMPARE(q.record().indexOf(QStringLiteral("student_email")), -1);
+            QVERIFY(q.next());
+            QCOMPARE(q.value(QStringLiteral("id")).toInt(), 7);
+            QCOMPARE(q.value(QStringLiteral("started_at")).toString(), QStringLiteral("2026-12-01T10:00:00"));
+            QCOMPARE(q.value(QStringLiteral("minutes")).toInt(), 30);
+            QCOMPARE(q.value(QStringLiteral("client_id")).toString(), QStringLiteral("abc"));
+            QVERIFY(q.next());
+            QVERIFY(!q.next());
+            // Преписан е курсът, но не и факултетният номер - той сочи към човек.
+            QSqlQuery groups(QStringLiteral("SELECT g.session_id, f.label, g.value FROM reading_session_groups g"
+                                            " JOIN student_fields f ON f.id = g.field_id"));
+            QVERIFY(groups.next());
+            QCOMPARE(groups.value(0).toInt(), 7);
+            QCOMPARE(groups.value(1).toString(), QStringLiteral("Курс"));
+            QCOMPARE(groups.value(2).toString(), QStringLiteral("2"));
+            QVERIFY(!groups.next());
+        }
+        Database::close();
+    }
 }
 
 void TestDatabase::splitIgnoresSemicolonsInComments()

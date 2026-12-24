@@ -59,7 +59,7 @@ bool Database::open(const QString &filePath, QString *errorMessage)
                 setError(errorMessage, QStringLiteral("Не може да се включи проверката на външните ключове:\n%1")
                                            .arg(pragma.lastError().text()));
             else
-                ok = createSchema(errorMessage) && addMissingColumns(errorMessage);
+                ok = upgrade(db, errorMessage);
         }
     } // db и pragma се унищожават тук: чак тогава close() може да премахне
       // връзката, без Qt да предупреди, че тя "още се използва".
@@ -109,10 +109,13 @@ QStringList Database::splitSqlScript(const QString &script)
     return statements;
 }
 
-bool Database::createSchema(QString *errorMessage)
+bool Database::upgrade(const QSqlDatabase &db, QString *errorMessage)
 {
-    QSqlDatabase db = QSqlDatabase::database();
+    return createSchema(db, errorMessage) && addMissingColumns(db, errorMessage) && migrateData(db, errorMessage);
+}
 
+bool Database::createSchema(QSqlDatabase db, QString *errorMessage)
+{
     // Началните данни на всяка таблица се добавят само когато таблицата
     // е НОВА. Иначе изтрит или преименуван от потребителя ред би се
     // появявал отново при всяко стартиране. (Таблица, добавена в по-нова
@@ -164,6 +167,81 @@ bool Database::createSchema(QString *errorMessage)
     return true;
 }
 
+// Еднократни промени по ДАННИТЕ (не по таблиците) в по-стари бази.
+//
+// SQLite пази в заглавието на файла едно число - user_version (по
+// подразбиране 0). Ползваме го като "номер на последната приложена
+// промяна": всяка промяна се изпълнява само веднъж. Ако библиотекарят
+// после я отмени (напр. махне опция), тя НЕ се връща при следващо пускане.
+bool Database::migrateData(QSqlDatabase db, QString *errorMessage)
+{
+    QSqlQuery q(db);
+    if (!q.exec(QStringLiteral("PRAGMA user_version")) || !q.next()) {
+        setError(errorMessage, q.lastError().text());
+        return false;
+    }
+    const int version = q.value(0).toInt();
+
+    if (version < 1) {
+        // 1: нов факултет (създаден през 2025 г.) в списъка "Факултет" на
+        // профила - само ако го няма (новите бази го имат от началните данни).
+        const QString faculty = QStringLiteral("Факултет „Дигитални и зелени технологии“");
+        QSqlQuery read(db);
+        read.exec(QStringLiteral("SELECT id, options FROM student_fields WHERE kind = 'choice' AND label = 'Факултет'"));
+        while (read.next()) {
+            QStringList options = read.value(1).toString().split(QLatin1Char('\n'));
+            if (options.contains(faculty))
+                continue;
+            options.append(faculty);
+            QSqlQuery update(db);
+            update.prepare(QStringLiteral("UPDATE student_fields SET options = ? WHERE id = ?"));
+            update.addBindValue(options.join(QLatin1Char('\n')));
+            update.addBindValue(read.value(0));
+            if (!update.exec()) {
+                setError(errorMessage, update.lastError().text());
+                return false;
+            }
+        }
+        if (!q.exec(QStringLiteral("PRAGMA user_version = 1"))) {
+            setError(errorMessage, q.lastError().text());
+            return false;
+        }
+    }
+    if (version < 2) {
+        // 2: статистиката на четенето става анонимна. Сесиите губят връзката
+        // си със студента; преписва се само групата му (факултет, курс...),
+        // а началото се закръгля до час. Нова база вече е такава.
+        QStringList steps;
+        if (hasColumn(db, QStringLiteral("reading_sessions"), QStringLiteral("student_email"))) {
+            steps << QStringLiteral("INSERT INTO reading_session_groups (session_id, field_id, value)"
+                                    " SELECT r.id, v.field_id, v.value FROM reading_sessions r"
+                                    " JOIN student_values v ON v.student_email = r.student_email"
+                                    " JOIN student_fields f ON f.id = v.field_id AND f.kind = 'choice'")
+                  << QStringLiteral("UPDATE reading_sessions SET started_at ="
+                                    " COALESCE(strftime('%Y-%m-%dT%H:00:00', started_at), started_at)")
+                  << QStringLiteral("ALTER TABLE reading_sessions DROP COLUMN student_email");
+        }
+        steps << QStringLiteral("PRAGMA user_version = 2");
+        // В SQLite и ALTER TABLE, и user_version се връщат с ROLLBACK: при
+        // грешка базата остава каквато е била и промяната се пробва пак.
+        db.transaction();
+        for (const QString &step : std::as_const(steps)) {
+            if (!q.exec(step)) {
+                setError(errorMessage, QStringLiteral("Базата не може да бъде обновена:\n%1\n\nЗаявка:\n%2")
+                                           .arg(q.lastError().text(), step));
+                db.rollback();
+                return false;
+            }
+        }
+        if (!db.commit()) {
+            setError(errorMessage, db.lastError().text());
+            return false;
+        }
+    }
+    // При нова промяна тук: увеличете и Database::DataVersion.
+    return true;
+}
+
 // Обновяване на база, създадена с по-стара версия на програмата.
 //
 // "CREATE TABLE IF NOT EXISTS" прескача таблица, която вече съществува -
@@ -172,7 +250,7 @@ bool Database::createSchema(QString *errorMessage)
 // ALTER TABLE. Така потребителят не губи въведените данни.
 //
 // Определенията трябва да съвпадат с тези в schema.sql.
-bool Database::addMissingColumns(QString *errorMessage)
+bool Database::addMissingColumns(const QSqlDatabase &db, QString *errorMessage)
 {
     struct NewColumn
     {
@@ -188,14 +266,15 @@ bool Database::addMissingColumns(QString *errorMessage)
         {QStringLiteral("readers"), QStringLiteral("anonymized_on"), QStringLiteral("TEXT")},
         {QStringLiteral("loans"), QStringLiteral("renewal_count"),
          QStringLiteral("INTEGER NOT NULL DEFAULT 0 CHECK (renewal_count >= 0)")},
+        {QStringLiteral("reading_sessions"), QStringLiteral("client_id"), QStringLiteral("TEXT")},
     };
 
     for (const NewColumn &c : newColumns) {
-        if (hasColumn(c.table, c.column))
+        if (hasColumn(db, c.table, c.column))
             continue;
         // Имената на таблици и колони не могат да се подават с bindValue.
         // Тук са постоянни низове от кода (не от потребителя), затова е безопасно.
-        QSqlQuery query;
+        QSqlQuery query(db);
         const QString sql = QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3")
                                 .arg(c.table, c.column, c.definition);
         if (!query.exec(sql)) {
@@ -204,13 +283,22 @@ bool Database::addMissingColumns(QString *errorMessage)
             return false;
         }
     }
+    // ALTER TABLE не може да добави UNIQUE колона - уникалността идва от
+    // индекса. (В SQLite няколко NULL стойности в уникален индекс са позволени
+    // - старите сесии без client_id не пречат.)
+    QSqlQuery index(db);
+    if (!index.exec(QStringLiteral("CREATE UNIQUE INDEX IF NOT EXISTS ux_reading_sessions_client"
+                                   " ON reading_sessions(client_id)"))) {
+        setError(errorMessage, QStringLiteral("Базата не може да бъде обновена:\n%1").arg(index.lastError().text()));
+        return false;
+    }
     return true;
 }
 
-bool Database::hasColumn(const QString &table, const QString &column)
+bool Database::hasColumn(const QSqlDatabase &db, const QString &table, const QString &column)
 {
     // PRAGMA table_info връща по един ред за всяка колона; полето "name" е името ѝ.
-    QSqlQuery query;
+    QSqlQuery query(db);
     if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table)))
         return false;
     while (query.next()) {

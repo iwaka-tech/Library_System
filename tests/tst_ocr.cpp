@@ -3,29 +3,43 @@
 // изображение, нарисувано от самия тест.
 
 #include "ocr.h"
+#include "searchablepdf.h"
 
 #include <QFont>
 #include <QImage>
 #include <QPainter>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <atomic>
 
 class TestOcr : public QObject
 {
     Q_OBJECT
 
 private slots:
+    void initTestCase();
     void parseTsvGroupsWordsIntoLines();
+    void choosesBetweenTheTwoReadings();
+    void loneLettersThatAreNotWords();
+    void settlesCapitalOrSmall();
+    void widensBrokenPlace();
     void parseTsvSkipsUncertainWords();
     void guessTitleAuthorIsbnYear();
+    void guessTitleOnTwoLines();
     void guessIgnoresInvalidIsbn();
     void guessEmpty();
+    void realRecognition_data();
     void realRecognition();
+    void dictionaryIsSavedForNextTime();
+    void stopsWhenAsked();
     void realSearchablePdf();
 
 private:
     static QString tsvWord(int block, int line, int top, int height, const QString &text, int conf = 95);
-    QString drawCover(const QString &path);
+    static QImage drawCover(const QString &title);
+    static QString savedDictionary(const QString &language);
     QTemporaryDir m_dir;
 };
 
@@ -36,13 +50,134 @@ QString TestOcr::tsvWord(int block, int line, int top, int height, const QString
         .arg(block).arg(line).arg(top).arg(height).arg(conf).arg(text);
 }
 
+void TestOcr::initTestCase()
+{
+    // Настройките и кешът на теста са отделно от тези на истинската програма.
+    QStandardPaths::setTestModeEnabled(true);
+    // Речникът се вади наново от Tesseract - както при първото пускане на програмата.
+    QFile::remove(savedDictionary(QStringLiteral("bul")));
+}
+
+QString TestOcr::savedDictionary(const QString &language)
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/ocr-words/%1.txt").arg(language);
+}
+
+// Двата модела на Tesseract бъркат различни неща: "bul" не знае знака %, а
+// "eng" вижда кирилицата като латиница. Изборът трябва да вземе вярното.
+void TestOcr::choosesBetweenTheTwoReadings()
+{
+    const auto word = [](int x, const QString &text, double confidence) {
+        OcrWord w;
+        w.text = text;
+        w.confidence = confidence;
+        w.box = QRect(x, 10, 80, 20);
+        return w;
+    };
+    const QList<OcrWord> bul = {word(0, "се", 92), word(100, "7096", 80), word(200, "5", 95), word(300, "те", 60),
+                                word(400, "отпочивка", 90), word(500, "Рзеи4отопаз", 20)};
+    const QList<OcrWord> eng = {word(0, "ce", 95), word(100, "70%", 93), word(200, "5", 95), word(300, "mg", 94),
+                                word(400, "OTNOYMBKA", 40), word(500, "Pseudomonas", 96)};
+    const WordList bulgarianWords(QStringLiteral("се\nте\nот\nпочивка").toUtf8());
+    const WordList englishWords(QByteArray("ce\nmg\npseudomonas"));
+    QVERIFY(bulgarianWords.contains(QStringLiteral("Почивка")));
+    QVERIFY(!bulgarianWords.contains(QStringLiteral("почив")));
+
+    QStringList texts;
+    for (const OcrWord &w : OcrWords::choose(bul, eng, bulgarianWords, englishWords))
+        texts << w.text;
+    QCOMPARE(texts, QStringList({QStringLiteral("се"), QStringLiteral("70%"), QStringLiteral("5"), QStringLiteral("mg"),
+                                 QStringLiteral("отпочивка"), QStringLiteral("Pseudomonas")}));
+}
+
+// "й" и "о" сами за себе си не са думи: това са "ѝ" и нула.
+void TestOcr::loneLettersThatAreNotWords()
+{
+    const auto read = [](const QStringList &line) {
+        QList<OcrWord> words;
+        for (const QString &text : line) {
+            OcrWord w;
+            w.text = text;
+            w.confidence = 90;
+            w.box = QRect(100 * int(words.size()), 10, 80, 20);
+            words << w;
+        }
+        QStringList texts;
+        for (const OcrWord &w : OcrWords::choose(words, {}))
+            texts << w.text;
+        return texts.join(QLatin1Char(' '));
+    };
+    QCOMPARE(read({"каза", "й,", "че"}), QStringLiteral("каза ѝ, че"));
+    QCOMPARE(read({"от", "о", "до", "14"}), QStringLiteral("от 0 до 14"));
+    QCOMPARE(read({"от", "14", "до", "о."}), QStringLiteral("от 14 до 0."));
+    QCOMPARE(read({"о", "първо"}), QStringLiteral("о първо")); // в началото на реда е точка от списък
+    QCOMPARE(read({"точка", "о)"}), QStringLiteral("точка о)"));
+    QCOMPARE(read({"О,", "колко"}), QStringLiteral("О, колко"));
+}
+
+// В "ИЗВОДИ" всички букви изглеждат като малките и Tesseract записва и двете.
+void TestOcr::settlesCapitalOrSmall()
+{
+    const auto word = [](const QString &text, int line) {
+        OcrWord w;
+        w.text = text;
+        w.confidence = 25; // при колебание увереността е ниска
+        w.line = line;
+        return w;
+    };
+    const WordList dictionary(QStringLiteral("изводи\nпод\nигото\nтютюн\nранна\nдете").toUtf8());
+    const QList<OcrWord> read = {word(QStringLiteral("извоДди"), 0), word(QStringLiteral("ТтюЮютюн."), 1),
+                                 word(QStringLiteral("поДд"), 2), word(QStringLiteral("игото"), 2), // целият ред е с главни
+                                 word(QStringLiteral("ранна"), 3),  // истинска двойна буква
+                                 word(QStringLiteral("Ддете"), 4),  // по "е" личи, че е с малки букви
+                                 word(QStringLiteral("Аахен"), 5)}; // няма я в речника - не се пипа
+    QStringList texts;
+    for (const OcrWord &w : OcrWords::choose(read, {}, dictionary))
+        texts << w.text;
+    QCOMPARE(texts, QStringList({QStringLiteral("ИЗВОДИ"), QStringLiteral("ТЮТЮН."), QStringLiteral("ПОД"), QStringLiteral("ИГОТО"),
+                                 QStringLiteral("ранна"), QStringLiteral("Дете"), QStringLiteral("Аахен")}));
+}
+
+// Размазано "200" в "с 200 ml": буквите са познати, но мястото е колкото точка.
+void TestOcr::widensBrokenPlace()
+{
+    const auto word = [](const QString &text, const QRect &box, int line = 0) {
+        OcrWord w;
+        w.text = text;
+        w.confidence = 90;
+        w.box = box;
+        w.line = line;
+        return w;
+    };
+    const QRect letter(1030, 383, 15, 19), unit(1133, 374, 41, 28);
+    QList<OcrWord> read = OcrWords::choose({word(QStringLiteral("с"), letter), word(QStringLiteral("259"), QRect(1096, 385, 8, 9)),
+                                            word(QStringLiteral("ml"), unit)}, {});
+    QCOMPARE(read[0].box, letter); // останалите места не се пипат
+    QCOMPARE(read[2].box, unit);
+    QVERIFY(read[1].box.left() > letter.right() && read[1].box.left() < 1060);
+    QVERIFY(read[1].box.right() < unit.left() && read[1].box.right() > 1115);
+    QCOMPARE(read[1].box.top(), 374);
+
+    // Съседната дума е чак в другата колона на таблица - мястото не се разтяга дотам.
+    read = OcrWords::choose({word(QStringLiteral("доза"), QRect(100, 100, 60, 20)), word(QStringLiteral("5mg"), QRect(190, 105, 5, 8)),
+                             word(QStringLiteral("дневно"), QRect(900, 100, 90, 20))}, {});
+    QVERIFY(read[1].box.width() >= 30 && read[1].box.width() <= 40);
+    QVERIFY(read[1].box.contains(QPoint(192, 108)));
+
+    // Тесните думи с нормално място остават, както са прочетени.
+    const QRect narrow(300, 100, 8, 20);
+    read = OcrWords::choose({word(QStringLiteral("2019"), QRect(240, 100, 45, 20)), word(QStringLiteral("г."), narrow),
+                             word(QStringLiteral("всеки"), QRect(330, 100, 60, 20))}, {});
+    QCOMPARE(read[1].box, narrow);
+}
+
 void TestOcr::parseTsvGroupsWordsIntoLines()
 {
     const QString tsv = QStringLiteral("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n")
                         + tsvWord(2, 1, 300, 20, "Иван") + tsvWord(2, 1, 302, 22, "Вазов")
                         + tsvWord(1, 1, 50, 60, "ПОД") + tsvWord(1, 1, 52, 58, "ИГОТО")
                         + QStringLiteral("4\t1\t1\t1\t1\t0\t10\t50\t300\t60\t-1\t\n"); // ред (level 4) - пропуска се
-    const QList<OcrLine> lines = Ocr::parseTsv(tsv);
+    const QList<OcrLine> lines = Ocr::linesOf(OcrWords::parse(tsv));
     QCOMPARE(lines.size(), 2);
     QCOMPARE(lines[0].text, QStringLiteral("ПОД ИГОТО")); // подредени отгоре надолу
     QCOMPARE(lines[0].height, 60);
@@ -52,7 +187,8 @@ void TestOcr::parseTsvGroupsWordsIntoLines()
 
 void TestOcr::parseTsvSkipsUncertainWords()
 {
-    const QList<OcrLine> lines = Ocr::parseTsv(tsvWord(1, 1, 10, 20, "Заглавие") + tsvWord(1, 1, 10, 20, "~#", 12));
+    const QList<OcrLine> lines = Ocr::linesOf(
+        OcrWords::parse(tsvWord(1, 1, 10, 20, "Заглавие") + tsvWord(1, 1, 10, 20, "~#", 12)));
     QCOMPARE(lines.size(), 1);
     QCOMPARE(lines[0].text, QStringLiteral("Заглавие"));
 }
@@ -76,6 +212,17 @@ void TestOcr::guessTitleAuthorIsbnYear()
     QVERIFY(g.fullText.contains(QStringLiteral("роман")));
 }
 
+// Двата реда са с еднакъв шрифт, но с различна височина в пиксели: в "на
+// човека" няма високи букви, а "Ц" и "Д" имат опашка надолу.
+void TestOcr::guessTitleOnTwoLines()
+{
+    CoverGuess g = Ocr::guessFromCover({{QStringLiteral("Анатомия"), 52, 100}, {QStringLiteral("на човека"), 37, 180},
+                                        {QStringLiteral("учебник за медицински сестри"), 33, 300}});
+    QCOMPARE(g.title, QStringLiteral("Анатомия на човека")); // подзаглавието е с двойно по-малък шрифт
+    g = Ocr::guessFromCover({{QStringLiteral("ВЕТЕРИНАРНА"), 74, 100}, {QStringLiteral("МЕДИЦИНА"), 95, 200}});
+    QCOMPARE(g.title, QStringLiteral("ВЕТЕРИНАРНА МЕДИЦИНА"));
+}
+
 void TestOcr::guessIgnoresInvalidIsbn()
 {
     const CoverGuess g = Ocr::guessFromCover({{QStringLiteral("Заглавие"), 40, 0},
@@ -93,7 +240,7 @@ void TestOcr::guessEmpty()
     QCOMPARE(g.year, 0);
 }
 
-QString TestOcr::drawCover(const QString &path)
+QImage TestOcr::drawCover(const QString &title)
 {
     QImage image(1200, 1600, QImage::Format_RGB32);
     image.fill(Qt::white);
@@ -103,49 +250,112 @@ QString TestOcr::drawCover(const QString &path)
     font.setPixelSize(48);
     p.setFont(font);
     p.drawText(QRect(0, 150, 1200, 80), Qt::AlignCenter, QStringLiteral("Иван Вазов"));
-    // Заглавие с главни и малки букви. (Само с ГЛАВНИ букви на кирилица
-    // Tesseract често ги бърка с латиница - вж. docs/ocr.md.)
     font.setPixelSize(80);
     p.setFont(font);
-    p.drawText(QRect(0, 400, 1200, 160), Qt::AlignCenter, QStringLiteral("Под игото"));
+    p.drawText(QRect(0, 400, 1200, 160), Qt::AlignCenter, title);
     font.setPixelSize(36);
     p.setFont(font);
     p.drawText(QRect(0, 1400, 1200, 60), Qt::AlignCenter, QStringLiteral("ISBN 978-0-306-40615-7"));
-    p.end();
-    image.save(path);
-    return path;
+    return image;
+}
+
+void TestOcr::realRecognition_data()
+{
+    QTest::addColumn<QString>("title");
+    QTest::newRow("главни и малки букви") << QStringLiteral("Под игото");
+    QTest::newRow("само главни букви") << QStringLiteral("ВЕТЕРИНАРНА МЕДИЦИНА");
 }
 
 void TestOcr::realRecognition()
 {
     if (Ocr::findTesseract().isEmpty())
         QSKIP("Tesseract не е инсталиран на този компютър");
+    QFETCH(QString, title);
     QString error;
-    const auto lines = Ocr::recognizeLines(drawCover(m_dir.filePath("cover.png")), &error);
-    QVERIFY2(lines, qPrintable(error));
-    const CoverGuess g = Ocr::guessFromCover(*lines);
-    QCOMPARE(g.title, QStringLiteral("Под игото"));
+    const auto words = Ocr::readWords(drawCover(title), Ocr::Light::Even, &error);
+    QVERIFY2(words, qPrintable(error));
+    const CoverGuess g = Ocr::guessFromCover(Ocr::linesOf(*words));
+    QCOMPARE(g.title, title);
     QCOMPARE(g.author, QStringLiteral("Иван Вазов"));
     QCOMPARE(g.isbn, QStringLiteral("9780306406157"));
 }
 
+void TestOcr::dictionaryIsSavedForNextTime()
+{
+    const QDir folder = QFileInfo(Ocr::findTesseract()).dir();
+    if (Ocr::findTesseract().isEmpty() || !folder.exists(QStringLiteral("combine_tessdata.exe"))
+        || !folder.exists(QStringLiteral("dawg2wordlist.exe")))
+        QSKIP("Няма ги помощните програми на Tesseract - чете се без речник");
+    QVERIFY(Ocr::readWords(drawCover(QStringLiteral("Под игото")), Ocr::Light::Even, nullptr)); // първото четене зарежда речника
+    QFile file(savedDictionary(QStringLiteral("bul")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const WordList words(file.readAll());
+    QVERIFY(words.size() > 50000);
+    QVERIFY(words.contains(QStringLiteral("библиотека")));
+    QVERIFY(!words.contains(QStringLiteral("билбиотека")));
+    // Същият речник потвърждава и думите на мрежата - и българските, и английските.
+    QVERIFY(Ocr::isKnownWord(QStringLiteral("„Библиотека“,")));
+    QVERIFY(Ocr::isKnownWord(QStringLiteral("library")));
+    QVERIFY(!Ocr::isKnownWord(QStringLiteral("билбиотека")));
+}
+
+// Библиотекарят е махнал страницата, докато се чете: Tesseract се спира.
+void TestOcr::stopsWhenAsked()
+{
+    if (Ocr::findTesseract().isEmpty())
+        QSKIP("Tesseract не е инсталиран на този компютър");
+    QImage page(1240, 1754, QImage::Format_RGB32); // пълна страница - чете се около 2 секунди
+    page.fill(Qt::white);
+    QPainter p(&page);
+    QFont times(QStringLiteral("Times New Roman"));
+    times.setPixelSize(30);
+    p.setFont(times);
+    for (int y = 120; y < 1650; y += 38)
+        p.drawText(110, y, QStringLiteral("Пулсът се отчита за една минута, а резултатът се записва веднага."));
+    p.end();
+    const std::atomic_bool stop = true;
+    QString error;
+    QVERIFY(!Ocr::readWords(page, Ocr::Light::Even, &error, &stop));
+    QCOMPARE(error, QStringLiteral("Разпознаването е прекъснато."));
+}
+
+// Целият път: снимка -> думи -> PDF, в който се търси на кирилица.
 void TestOcr::realSearchablePdf()
 {
     if (Ocr::findTesseract().isEmpty())
         QSKIP("Tesseract не е инсталиран на този компютър");
-    // Папка и име с кирилица и интервали - Tesseract сам не ги разбира.
-    QVERIFY(QDir(m_dir.path()).mkpath(QStringLiteral("снимки")));
-    const QString page1 = drawCover(m_dir.filePath(QStringLiteral("снимки/страница 1.png")));
-    const QString page2 = drawCover(m_dir.filePath("p2.png"));
-    const QString pdf = m_dir.filePath(QStringLiteral("книга с интервали.pdf"));
     QString error;
-    QVERIFY2(Ocr::makeSearchablePdf({page1, page2}, pdf, &error), qPrintable(error));
-    QFile f(pdf);
-    QVERIFY(f.open(QIODevice::ReadOnly));
-    const QByteArray data = f.readAll();
-    QVERIFY(data.startsWith("%PDF-"));
-    QCOMPARE(data.count("/Type /Page") - data.count("/Type /Pages"), 2); // две страници
-    QVERIFY(!Ocr::makeSearchablePdf({}, pdf, &error));
+    const QByteArray font = Ocr::invisibleFont(&error);
+    QVERIFY2(!font.isEmpty(), qPrintable(error));
+    QImage page(1240, 1000, QImage::Format_RGB32);
+    page.fill(Qt::white);
+    QPainter p(&page);
+    QFont times(QStringLiteral("Times New Roman"));
+    times.setPixelSize(34);
+    p.setFont(times);
+    p.drawText(page.rect().adjusted(120, 120, -120, -120), Qt::TextWordWrap, QStringLiteral(
+        "Пулсът се отчита за една минута. Резултатът се записва веднага в картона на пациента, "
+        "а ако ударите са неравномерни, лекарят се уведомява."));
+    p.end();
+    const auto words = Ocr::readWords(page, Ocr::Light::Even, &error);
+    QVERIFY2(words, qPrintable(error));
+
+    const QString path = m_dir.filePath(QStringLiteral("книга с интервали.pdf"));
+    SearchablePdf pdf(path, font);
+    QVERIFY(pdf.addPage(page, *words));
+    QVERIFY2(pdf.finish(), qPrintable(pdf.errorString()));
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray data = file.readAll();
+    // Текстът е първият компресиран поток след снимката (DCTDecode).
+    const qsizetype at = data.indexOf("/FlateDecode", data.indexOf("/DCTDecode"));
+    const qsizetype start = data.indexOf("stream\n", at) + 7, end = data.indexOf("\nendstream", start);
+    const QByteArray text = qUncompress(QByteArray("\0\1\0\0", 4) + data.mid(start, end - start));
+    // Буквите "с" и "е" изглеждат еднакво на кирилица и на латиница. Ако "се"
+    // е записано с латински, търсенето в PDF файла не го намира.
+    QCOMPARE(text.count("<04410435"), 3); // "се" в UTF-16, на кирилица
+    QCOMPARE(text.count("<00630065"), 0); // и нито веднъж на латиница
 }
 
 QTEST_MAIN(TestOcr)

@@ -243,15 +243,112 @@ CREATE TABLE IF NOT EXISTS student_values (
     PRIMARY KEY (student_email, field_id)
 );
 
--- Четене: една сесия = студент отвори издание и чете известно време.
--- Записите ще идват от студентското приложение; библиотекарят ги вижда
--- в таб "Статистика". CASCADE: изтрием ли студента (личните данни) или
--- изданието, изчезват и сесиите му.
+-- Четене: една сесия = някой отвори издание и чете известно време.
+-- Записите идват от студентското приложение; библиотекарят ги вижда
+-- в таб "Статистика". Нарочно НЯМА колона за студента: броят се
+-- заглавията, авторите и категориите, а не кой какво чете.
 CREATE TABLE IF NOT EXISTS reading_sessions (
+    id            INTEGER PRIMARY KEY,
+    edition_id    INTEGER NOT NULL REFERENCES e_editions(id) ON DELETE CASCADE,
+    started_at    TEXT    NOT NULL,                 -- местно време до час: гггг-ММ-ддTчч:00:00
+    minutes       INTEGER NOT NULL DEFAULT 0 CHECK (minutes >= 0 AND minutes <= 1440),
+    -- Уникален номер, който дава телефонът/браузърът. Ако изпрати сесията
+    -- повторно (напр. след офлайн четене), тя не се брои втори път.
+    -- Уникалният индекс се създава в Database::addMissingColumns.
+    client_id     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reading_sessions_started ON reading_sessions(started_at);
+
+-- Групата на читателя в момента на четенето (факултет, курс, форма...) -
+-- само полетата "избор от списък", за филтрите в "Статистика". Стойностите
+-- са ПРЕПИСАНИ от профила, а не свързани с него: така филтрите работят,
+-- без сесията да сочи към човек.
+CREATE TABLE IF NOT EXISTS reading_session_groups (
+    session_id INTEGER NOT NULL REFERENCES reading_sessions(id) ON DELETE CASCADE,
+    field_id   INTEGER NOT NULL REFERENCES student_fields(id) ON DELETE CASCADE,
+    value      TEXT    NOT NULL,
+    PRIMARY KEY (session_id, field_id)
+);
+
+-- Докъде е стигнал студентът в изданието (страница при PDF, място при EPUB).
+CREATE TABLE IF NOT EXISTS reading_progress (
+    student_email TEXT    NOT NULL REFERENCES students(email) ON DELETE CASCADE,
+    edition_id    INTEGER NOT NULL REFERENCES e_editions(id) ON DELETE CASCADE,
+    position      TEXT    NOT NULL CHECK (length(position) <= 200),
+    updated_at    TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (student_email, edition_id)
+);
+
+-- Отметки на студента. Първичният ключ пази да няма две на едно място.
+CREATE TABLE IF NOT EXISTS bookmarks (
+    student_email TEXT    NOT NULL REFERENCES students(email) ON DELETE CASCADE,
+    edition_id    INTEGER NOT NULL REFERENCES e_editions(id) ON DELETE CASCADE,
+    position      TEXT    NOT NULL CHECK (trim(position) <> '' AND length(position) <= 200),
+    note          TEXT    CHECK (note IS NULL OR length(note) <= 300),
+    created_at    TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+    PRIMARY KEY (student_email, edition_id, position)
+);
+
+-- Бележки на студента към издание. Цитатите от книгата са отделна таблица,
+-- защото са много към една бележка (1:N); в текста се сочат с номер: [1].
+CREATE TABLE IF NOT EXISTS notes (
     id            INTEGER PRIMARY KEY,
     student_email TEXT    NOT NULL REFERENCES students(email) ON DELETE CASCADE,
     edition_id    INTEGER NOT NULL REFERENCES e_editions(id) ON DELETE CASCADE,
-    started_at    TEXT    NOT NULL,                 -- местно време, гггг-ММ-ддTчч:мм:сс
-    minutes       INTEGER NOT NULL DEFAULT 0 CHECK (minutes >= 0 AND minutes <= 1440)
+    body          TEXT    NOT NULL CHECK (length(body) <= 20000),
+    created_at    TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at    TEXT    NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
-CREATE INDEX IF NOT EXISTS idx_reading_sessions_started ON reading_sessions(started_at);
+CREATE INDEX IF NOT EXISTS idx_notes_student_edition ON notes(student_email, edition_id);
+
+CREATE TABLE IF NOT EXISTS note_quotes (
+    note_id      INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    number       INTEGER NOT NULL CHECK (number >= 1),
+    position     TEXT    NOT NULL CHECK (trim(position) <> '' AND length(position) <= 200),
+    start_offset INTEGER NOT NULL DEFAULT 0 CHECK (start_offset >= 0),
+    quote        TEXT    NOT NULL CHECK (trim(quote) <> '' AND length(quote) <= 2000),
+    PRIMARY KEY (note_id, number)
+);
+
+-- „Питай библиотеката“: един ред = един разговор между студент и библиотеката.
+-- Студентът избира как да пита:
+--  - с името си: student_email сочи към профила му, а името и факултетът се
+--    четат оттам. Изтрие ли профила си, изчезват и тези въпроси (CASCADE);
+--  - анонимно: student_email е NULL и тук няма нищо за него. Браузърът му
+--    получава случаен ключ, а в базата остава само SHA-256 на ключа, колкото
+--    същият браузър да може да прочете отговора.
+CREATE TABLE IF NOT EXISTS inquiries (
+    id            INTEGER PRIMARY KEY,
+    student_email TEXT    REFERENCES students(email) ON DELETE CASCADE,
+    key_hash      TEXT    UNIQUE CHECK (length(key_hash) = 64),
+    about         TEXT    CHECK (length(about) <= 300), -- за коя книга или статия е
+    -- Докъде е стигнал всеки (номер на съобщение). По-ново съобщение от
+    -- другата страна значи "чака отговор" или "има нов отговор".
+    answered_to   INTEGER NOT NULL DEFAULT 0,       -- библиотеката
+    seen_to       INTEGER NOT NULL DEFAULT 0,       -- студентът
+    -- Точно едно от двете: или с име, или анонимен.
+    CHECK ((student_email IS NULL) <> (key_hash IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_inquiries_student ON inquiries(student_email);
+
+-- Само дата, без час: по точния час анонимният въпрос би могъл да се свърже
+-- с влизането на студента (students.last_login).
+CREATE TABLE IF NOT EXISTS inquiry_messages (
+    id         INTEGER PRIMARY KEY,
+    inquiry_id INTEGER NOT NULL REFERENCES inquiries(id) ON DELETE CASCADE,
+    author     TEXT    NOT NULL CHECK (author IN ('student', 'library')),
+    body       TEXT    NOT NULL CHECK (trim(body) <> '' AND length(body) <= 4000),
+    sent_on    TEXT    NOT NULL DEFAULT (date('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_inquiry_messages_inquiry ON inquiry_messages(inquiry_id);
+
+-- Сесии за вход в сървъра (уеб приложението). Пази се само SHA-256 на
+-- токена - ако някой открадне базата, не може да влезе от чуждо име.
+CREATE TABLE IF NOT EXISTS api_sessions (
+    token_hash  TEXT PRIMARY KEY CHECK (length(token_hash) = 64),
+    email       TEXT NOT NULL COLLATE NOCASE,
+    name        TEXT,
+    role        TEXT NOT NULL CHECK (role IN ('student', 'librarian')),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    expires_at  TEXT NOT NULL
+);

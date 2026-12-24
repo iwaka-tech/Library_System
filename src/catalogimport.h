@@ -46,7 +46,8 @@ QList<ImportRow> preview(const QString &csvPath, const EditionRepository &reposi
 // Връща броя на внесените.
 int importRows(QList<ImportRow> &rows, const EditionRepository &repository);
 
-// Примерен CSV файл (шаблон за библиотекаря).
-QString templateCsv();
+// Примерен CSV файл (шаблон за библиотекаря). Разделителят трябва да е
+// този, който Excel очаква (вж. ReportExport::systemCsvSeparator).
+QString templateCsv(QChar delimiter = u';');
 
 } // namespace CatalogImport

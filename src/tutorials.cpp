@@ -13,13 +13,15 @@ QList<Tutorial> Tutorials::all()
         {QStringLiteral("import"), QStringLiteral("Внасяне на много книги наведнъж"),
          QStringLiteral("Попълване на таблицата в Excel и внасяне на цяла папка с книги.")},
         {QStringLiteral("scan"), QStringLiteral("Сканиране на хартиена книга"),
-         QStringLiteral("Снимане на страниците с уеб камерата и създаване на PDF с разпознат текст.")},
+         QStringLiteral("Снимане на страниците с уеб камерата, проверка на прочетеното и създаване на PDF.")},
         {QStringLiteral("categories"), QStringLiteral("Категории"),
          QStringLiteral("Добавяне, преименуване и изтриване на категории.")},
         {QStringLiteral("students"), QStringLiteral("Студенти и полета на профила"),
          QStringLiteral("Какво попълват студентите и как се добавя ново поле.")},
         {QStringLiteral("statistics"), QStringLiteral("Статистика"),
          QStringLiteral("Най-четените книги, кога се чете, филтри по факултет, курс и форма на обучение.")},
+        {QStringLiteral("backup"), QStringLiteral("Архив и възстановяване"),
+         QStringLiteral("Архив на друг диск или флашка и връщане на данните от архив.")},
     };
 }
 
