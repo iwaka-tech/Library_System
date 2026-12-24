@@ -41,7 +41,8 @@
 <article class="card question">
   <div class="question-head">
     <strong>{question.about || 'Въпрос'}</strong>
-    {#if fresh}
+    <!-- Последната дума е на студента (дописал е нещо) - значи пак се чака. -->
+    {#if fresh && question.messages.at(-1)?.fromLibrary}
       <span class="tag oa">Нов отговор</span>
     {:else if question.waiting}
       <span class="tag">Чака отговор</span>
