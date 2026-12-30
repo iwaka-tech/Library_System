@@ -7,9 +7,10 @@
 > word with a neural network that runs offline on the same computer),
 > configurable student profiles and reading statistics. A prototype web app for
 > students (Svelte PWA with a C++ HTTP server on the same database) adds a PDF
-> reader with on-device translation and speech, notes with quotes, live search in
-> scholarly databases and questions to the library, signed or anonymous. Backed by
-> 709 automated C++ test cases. The interface is in Bulgarian.
+> reader with on-device translation and speech, encrypted offline copies, notes
+> with quotes, live search in scholarly databases, AI book summaries with their
+> sources and questions to the library, signed or anonymous. Backed by
+> 951 automated C++ test cases. The interface is in Bulgarian.
 
 Десктоп приложение за библиотекаря на дигитална библиотека: електронни
 издания, студентски профили и статистика за четенето. (Студентите ползват
@@ -34,6 +35,10 @@
 - **Студенти:** библиотекарят задава полетата на профила (факултетен номер,
   специалност…), студентът ги попълва при първия вход.
 
+- **Запитвания:** въпросите от „Питай библиотеката“ в приложението на
+  студентите. Вижда се кой пита (име и факултет) или че въпросът е анонимен, а
+  отговорът излиза от името на библиотеката.
+
 - **Статистика:** кои издания, автори и категории се четат най-много и кога
   (по дни от седмицата и часове), за период и по факултет, курс и форма на
   обучение; експорт в CSV. Не се пази кой студент какво чете. Данните идват от
@@ -47,6 +52,8 @@
 - **Видео уроци:** бутон „▶ Покажи ми“ до всяка част и меню „Помощ → Видео
   уроци…“ ([кои видеа и къде](docs/tutorials.md)).
 
+![Таб „Запитвания“](docs/images/inquiries.png)
+
 ![Таб „Статистика“](docs/images/statistics.png)
 
 ![Полета на студентския профил](docs/images/student_fields.png)
@@ -55,10 +62,11 @@
 
 Уеб приложение (`web/`) и сървър (`server/`) върху същата база: вход с
 университетски Google акаунт (@trakia-uni.bg, [настройка](docs/google-login.md)),
-профил, каталог, четец с превод и бележки, търсене на живо в OpenAlex, PubMed,
-Scopus, Web of Science и ProQuest и „Питай библиотеката“ – с име или анонимно
-([подробности](docs/student-app.md)). Самата програма на библиотекаря засега е
-без вход.
+профил, едно търсене в книгите на библиотеката и на живо в OpenAlex, PubMed,
+Scopus, Web of Science и ProQuest, четец с избор на размера на шрифта, превод и
+бележки, „Мои книги“ за четене без интернет, кратко резюме на всяка книга от ИИ и
+„Питай библиотеката“ – с име или анонимно ([подробности](docs/student-app.md)).
+Самата програма на библиотекаря засега е без вход.
 
 ### Основни правила
 
@@ -121,6 +129,16 @@ cmake --build build/release
 Базата данни се създава сама при първото стартиране в
 `%APPDATA%\LibrarySystem\library.db`.
 
+### Готова папка (без Qt Creator)
+
+```powershell
+cmake --install build/release --prefix "C:/Библиотека"
+```
+
+Прави папка с двете програми – „Библиотекари“ и „Студенти“ – и с всичко, което им
+трябва. Работят с общи данни и тръгват с двойно щракване, и на друг компютър с
+Windows 11 ([как се прави и как работи](docs/gotova-papka.md)).
+
 ## Първи стъпки
 
 1. **Материали → Качи файлове…** (или плъзнете файловете в таблицата):
@@ -129,7 +147,9 @@ cmake --build build/release
    стъпките 1–4 в прозореца.
 3. **Студенти → Полета на профила…:** какво попълват студентите (факултет,
    курс…).
-4. **Статистика:** най-четените издания и кога се чете (след като
+4. **Запитвания:** изберете въпрос, напишете отговора и натиснете „Отговори“.
+   Колко въпроса чакат, пише в името на таба.
+5. **Статистика:** най-четените издания и кога се чете (след като
    студентското приложение започне да изпраща данни).
 
 ## Тестове
@@ -138,7 +158,7 @@ cmake --build build/release
 ctest --test-dir build/release --output-on-failure
 ```
 
-32 комплекта с 709 тестови случая (unit и интеграционни). Покритието на
+40 комплекта с 951 тестови случая (unit и интеграционни). Покритието на
 логиката е около 92 %. Подробности: [docs/testing.md](docs/testing.md).
 
 ## Структура
@@ -146,6 +166,7 @@ ctest --test-dir build/release --output-on-failure
 ```
 src/     код: librarycore (логика и база данни) + прозорците
 server/  HTTP сървърът за студентското приложение
+package/ готовата папка с двете програми
 web/     студентското уеб приложение (Svelte + TypeScript)
 sql/     схема на базата данни
 tests/   автоматични тестове (Qt Test)
@@ -179,11 +200,10 @@ SQLite
 - [Сканиране и OCR](docs/ocr.md)
 - [Видео уроци](docs/tutorials.md)
 - [Архив и възстановяване](docs/backup.md)
+- [Готовата папка](docs/gotova-papka.md)
 - Диаграми (PlantUML): [Use Case](docs/diagrams/use-case.puml), [ER](docs/diagrams/er.puml)
 
 ## Предстои
 
-- Таб „Запитвания“, от който библиотекарят отговаря на въпросите на студентите
-- Студентско приложение: вход с Google (чака ИТ отдела), ключове за Scopus и Web of Science, EPUB, офлайн заем, HTTPS на сървъра на университета (прототипът е в `server/` и `web/`)
+- Студентско приложение: вход с Google (чака ИТ отдела), ключове за Scopus и Web of Science, EPUB, HTTPS на сървъра на университета (прототипът е в `server/` и `web/`)
 - Качване на снимки от телефон чрез QR код
-- Готов за инсталиране пакет за Windows
