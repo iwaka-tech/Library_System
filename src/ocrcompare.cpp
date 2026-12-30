@@ -2,10 +2,12 @@
 
 #include <QHash>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringList>
 
 #include <algorithm>
 #include <functional>
+#include <iterator>
 #include <numeric>
 #include <optional>
 
@@ -46,17 +48,19 @@ QString digitsOf(const QString &text)
     return digits;
 }
 
-qsizetype letterCount(const QString &text)
-{
-    return std::count_if(text.begin(), text.end(), [](QChar c) { return c.isLetterOrNumber(); });
-}
-
 QString joined(const QList<OcrWord> &words)
 {
     QStringList texts;
     for (const OcrWord &w : words)
         texts << w.text;
     return texts.join(QLatin1Char(' '));
+}
+
+// Думите без местата, които Tesseract изобщо не е успял да прочете.
+QList<OcrWord> withText(QList<OcrWord> words)
+{
+    words.removeIf([](const OcrWord &w) { return w.text.isEmpty(); });
+    return words;
 }
 
 // Вторият прочит на Tesseract за същите думи (вж. OcrWord::other).
@@ -279,7 +283,7 @@ QList<OcrWord> splitLike(const OcrWord &word, const QList<OcrWord> &parts)
         piece.box = part.box;
         from += part.text.size();
         // "по-добре" и "18-22" не се делят при тирето.
-        if (letterCount(piece.text) == 0 || piece.text.endsWith(QLatin1Char('-')) || piece.text.startsWith(QLatin1Char('-')))
+        if (OcrWords::letterCount(piece.text) == 0 || piece.text.endsWith(QLatin1Char('-')) || piece.text.startsWith(QLatin1Char('-')))
             return {word};
         result << piece;
     }
@@ -305,7 +309,7 @@ QList<OcrWord> respelled(const QList<OcrWord> &ours, const QList<OcrWord> &netwo
     // 1. някой е сгрешил интервала: "ми" е "м и", а "ст арите" е "старите"
     if (ours.size() == 1 && network.size() > 1)
         return confirmed(splitLike(ours.first(), network));
-    const bool pieces = std::all_of(ours.begin(), ours.end(), [](const OcrWord &w) { return letterCount(w.text) > 0; });
+    const bool pieces = std::all_of(ours.begin(), ours.end(), [](const OcrWord &w) { return OcrWords::letterCount(w.text) > 0; });
     if (ours.size() > 1 && network.size() == 1 && pieces && !allSure(ours) && allSure(network)
         && !hasOddCase(network.first().text, capitals))
         return replaced(ours, network);
@@ -316,7 +320,7 @@ QList<OcrWord> respelled(const QList<OcrWord> &ours, const QList<OcrWord> &netwo
     const bool latin = std::any_of(word.text.begin(), word.text.end(), isLatin);
     if (word.confidence < kOursSure && !latin && hasOddCase(word.text, capitals) && !hasOddCase(other.text, capitals))
         word.text = other.text; // 2. главните букви при нас са разбъркани, а при мрежата - не
-    else if (word.confidence < kOursSure && other.confidence >= kNetworkSure && letterCount(word.text) > 0)
+    else if (word.confidence < kOursSure && other.confidence >= kNetworkSure && OcrWords::letterCount(word.text) > 0)
         word.text = withSignsOf(other.text, word.text); // 3. за знаците около думата е сигурна само тя
     const QString marks = QStringLiteral(".,");
     if (word.text.size() > 1 && other.text.size() > 1 && marks.contains(word.text.back()) && marks.contains(other.text.back())
@@ -366,10 +370,15 @@ Settled settleWithNetwork(const QList<OcrWord> &ours, const QList<OcrWord> &netw
     // Вторият свидетел е речникът: едното е истинска дума, а другото - не.
     // (Една-две букви не доказват нищо: "Ми" е дума, но в книгата пише "V и".)
     const bool weDoubt = std::any_of(ours.begin(), ours.end(), [](const OcrWord &w) { return w.doubtful; });
-    if (noneSure(ours) && allSure(network) && letterCount(n) >= 3 && !numbers && !hasOddCase(n, capitals)
+    if (noneSure(ours) && allSure(network) && OcrWords::letterCount(n) >= 3 && !numbers && !hasOddCase(n, capitals)
         && certainty >= (weDoubt ? kSecondUnsure : kNetworkSure))
         return replaced(ours, network);
-    const bool weKnowIt = dependable && allSure(ours) && letterCount(o) >= 3 && std::any_of(o.begin(), o.end(), isCyrillic);
+    // Мрежата вижда повече букви: може да сме прочели само част от текста
+    // ("лесна" вместо "телесна"). Пита се, дори тя да не е сигурна.
+    const qsizetype more = OcrWords::letterCount(n) - OcrWords::letterCount(o);
+    if (more >= 3 || (more > 0 && nFolded.contains(oFolded)))
+        return std::nullopt;
+    const bool weKnowIt = dependable && allSure(ours) && OcrWords::letterCount(o) >= 3 && std::any_of(o.begin(), o.end(), isCyrillic);
     if (weKnowIt && !allSure(network) && certainty < kNetworkSure)
         return confirmed(ours);
     // Буквата "ъ" мрежата понякога изпуска: "дръжка" -> "држка".
@@ -382,7 +391,7 @@ Settled settleWithNetwork(const QList<OcrWord> &ours, const QList<OcrWord> &netw
     // ние виждаме латиница, а тя - кирилица ("Ya." и "Чл."), питаме винаги.
     const bool otherAlphabet = std::any_of(o.begin(), o.end(), isLatin) && std::none_of(o.begin(), o.end(), isCyrillic)
                                && std::any_of(n.begin(), n.end(), isCyrillic) && std::none_of(n.begin(), n.end(), isLatin);
-    if (dependable && !otherAlphabet && certainty < (letterCount(o) >= 3 || numbers ? kSecondUnsure : 45))
+    if (dependable && !otherAlphabet && certainty < (OcrWords::letterCount(o) >= 3 || numbers ? kSecondUnsure : 45))
         return confirmed(ours);
     return std::nullopt;
 }
@@ -416,6 +425,19 @@ QList<Group> groupsOf(const QList<OcrWord> &ours, const QList<OcrWord> &second)
         for (int j = 0; j < second.size(); ++j) {
             if (OcrWords::overlap(ours[i].box, second[j].box) > 0.5)
                 parent[root(n + j)] = root(i);
+        }
+    }
+    // Две съседни думи под едно и също петно са един въпрос.
+    for (int i = 1; i < n; ++i) {
+        if (ours[i - 1].covered && ours[i].covered && ours[i - 1].box.adjusted(0, 0, 2, 0).intersects(ours[i].box))
+            parent[root(i)] = root(i - 1);
+    }
+    // Думите в групата са поредни. Ако рамката на първата е толкова дълга, че
+    // стига до третата, и втората е в групата - иначе текстът ще се размести.
+    for (int i = 0; i < n; ++i) {
+        for (int k = n - 1; k > i; --k) {
+            if (root(k) == root(i) && root(k - 1) != root(i))
+                parent[root(k - 1)] = root(i);
         }
     }
     QList<Group> groups;
@@ -467,10 +489,49 @@ bool restIsCapitals(Capitals line, const QList<OcrWord> &words)
     return line.all > 0 ? line.capital * 2 > line.all : text == text.toUpper();
 }
 
+// Редовете с поне три ясно прочетени букви. Подминато място в такъв ред е
+// насред изречение, а не в чертеж.
+QSet<int> textLinesOf(const QList<OcrWord> &words)
+{
+    QHash<int, qsizetype> letters;
+    for (const OcrWord &word : words) {
+        if (isDependable({word}))
+            letters[word.line] += OcrWords::letterCount(word.text);
+    }
+    QSet<int> lines;
+    for (auto line = letters.cbegin(); line != letters.cend(); ++line) {
+        if (line.value() >= 3)
+            lines << line.key();
+    }
+    return lines;
+}
+
+// Сигурно прочетен знак, който значи нещо: "=" във формула, "%", "±". Чертите и
+// точките не са такива - на тях прилича и петното.
+bool isSureSign(const QList<OcrWord> &second)
+{
+    static const QString signs = QStringLiteral("=≠≈<>≤≥+±×÷%‰§&");
+    const QString text = joined(second);
+    return !text.isEmpty() && weakest(second) >= kNetworkSure
+           && std::all_of(text.begin(), text.end(), [](QChar c) { return signs.contains(c); });
+}
+
 // Дума, която вижда само вторият четец: истински текст ли е, или прашинка?
 bool isRealText(const OcrWord &word)
 {
-    return word.confidence >= kSecondUnsure && (letterCount(word.text) >= 2 || !digitsOf(word.text).isEmpty());
+    return word.confidence >= kSecondUnsure && (OcrWords::letterCount(word.text) >= 2 || !digitsOf(word.text).isEmpty());
+}
+
+// Място, което Tesseract първо е подминал: видял ли е вторият четец текст там?
+// Може да е и петно, стрелка или щрих от чертеж. Върху такива мрежата вижда
+// най-много един-два знака и не е сигурна в тях, а истинските номера и цифри
+// чете с увереност над 95. Насред изречение (inText) чертежи няма и там стига
+// и бегло видяна буква: "5 ml", "h - ръстът".
+bool isTextInSkipped(const QList<OcrWord> &second, SecondReader reader, bool inText)
+{
+    const qsizetype letters = OcrWords::letterCount(joined(second));
+    const double sure = letters >= 3 || inText ? 30 : reader == SecondReader::Network ? kNetworkSure : kSecondUnsure;
+    return letters > 0 && weakest(second) >= sure;
 }
 
 } // namespace
@@ -489,9 +550,6 @@ bool CheckedText::tooManyDisputes() const
 
 QList<OcrWord> CheckedText::result() const
 {
-    // Вторият четец брои редовете по свой начин. С отрицателни номера
-    // пропуснатият текст не може да се смеси с нашите редове.
-    const auto missedLine = [](const OcrWord &word) { return -1 - word.line; };
     // Казаното от човек не се оспорва от програмата.
     const auto confirm = [](OcrWord &word) {
         word.confidence = 100;
@@ -512,18 +570,14 @@ QList<OcrWord> CheckedText::result() const
             }
             continue;
         }
-        const int line = d.count > 0 ? words[d.first].line : 0;
         if (d.answer == Dispute::Answer::Other) {
-            for (OcrWord word : d.otherWords) {
-                word.line = d.count > 0 ? line : missedLine(word);
-                text << word;
-            }
+            text << d.otherWords;
         } else if (!d.typed.trimmed().isEmpty()) {
             OcrWord word;
             word.text = d.typed.simplified();
             confirm(word);
             word.box = d.box;
-            word.line = d.count > 0 ? line : missedLine(d.otherWords.first());
+            word.line = d.line;
             text << word;
         }
         next = d.first + d.count;
@@ -583,23 +637,33 @@ QString OcrCompare::folded(const QString &text)
 CheckedText OcrCompare::alone(const QList<OcrWord> &ours)
 {
     CheckedText text;
-    text.words = ours;
-    for (int i = 0; i < ours.size(); ++i) {
-        const OcrWord &word = ours[i];
-        if (!word.doubtful)
+    const QSet<int> textLines = textLinesOf(ours);
+    for (const OcrWord &word : ours) {
+        const bool unclear = word.skipped && OcrWords::letterCount(word.text) < 3 && (word.confidence < 80 || word.doubtful);
+        // Един-два знака на подминато място, в които Tesseract не е сигурен, са
+        // по-скоро петно - без втори четец няма кой да каже друго. Насред
+        // изречение обаче има текст и за него се пита.
+        if (unclear && !textLines.contains(word.line))
             continue;
         Dispute d;
         d.box = word.box;
-        d.first = i;
-        d.count = 1;
+        d.line = word.line;
+        d.first = int(text.words.size());
+        d.count = word.text.isEmpty() ? 0 : 1;
         d.ours = word.text;
-        if (folded(word.other) != folded(word.text) && !word.other.isEmpty()) {
+        const bool differs = !word.other.isEmpty() && folded(word.other) != folded(word.text);
+        if (differs || word.covered) { // за закрита дума няма друго предложение - остава да се допише
             OcrWord other = word;
-            other.text = word.other;
-            d.other = word.other;
+            if (differs)
+                other.text = word.other;
+            d.other = other.text;
             d.otherWords = {other};
         }
-        text.disputes << d;
+        if (d.count > 0)
+            text.words << word;
+        d.covered = word.covered;
+        if (word.doubtful || unclear || word.covered)
+            text.disputes << d;
     }
     return text;
 }
@@ -612,17 +676,21 @@ CheckedText OcrCompare::compare(const QList<OcrWord> &ours, const QList<OcrWord>
     QHash<int, Capitals> lines;
     for (const OcrWord &word : ours)
         lines[word.line].add(word.text);
+    const QSet<int> textLines = textLinesOf(ours);
 
     const QList<Group> groups = groupsOf(ours, second);
     CheckedText text;
     QHash<int, int> placeOf; // дума на втория четец -> след коя дума от text.words стои
-    const auto ask = [&text](const QList<OcrWord> &ourWords, const QList<OcrWord> &secondWords) {
+    const auto ask = [&text](int line, const QList<OcrWord> &ourWords, const QList<OcrWord> &secondWords) {
         Dispute d;
         d.first = int(text.words.size());
         d.count = int(ourWords.size());
+        d.line = line;
         d.ours = joined(ourWords);
         d.other = joined(secondWords);
         d.otherWords = secondWords;
+        for (OcrWord &word : d.otherWords)
+            word.line = line;
         d.box = boxOf(ourWords).united(boxOf(secondWords));
         text.words << ourWords;
         text.disputes << d;
@@ -632,14 +700,47 @@ CheckedText OcrCompare::compare(const QList<OcrWord> &ours, const QList<OcrWord>
     for (const Group &group : groups) {
         if (group.ours.isEmpty())
             continue;
-        const QList<OcrWord> o = pick(ours, group.ours), s = pick(second, group.second);
+        const QList<OcrWord> all = pick(ours, group.ours), o = withText(all), s = pick(second, group.second);
+        const int line = all.first().line;
+        const bool skipped = std::all_of(all.begin(), all.end(), [](const OcrWord &w) { return w.skipped; });
+        const bool agreed = !o.isEmpty() && folded(joined(o)) == folded(joined(s));
+        const bool inText = textLines.contains(line), seen = isTextInSkipped(s, reader, inText);
+        // Част от мястото е закрита: петно върху думата или непрочетено място, което
+        // вторият четец е слял с нея. Дори двата прочита да са еднакви, и двамата
+        // може да са прескочили едно и също.
+        const bool covered = std::any_of(all.begin(), all.end(), [](const OcrWord &w) { return w.covered; })
+                             || (inText && o.size() < all.size());
+        if (covered && !o.isEmpty()) {
+            ask(line, o, s);
+            text.disputes.last().box |= boxOf(all);
+            text.disputes.last().covered = true;
+            for (int i : group.second)
+                placeOf[i] = int(text.words.size());
+            continue;
+        }
+        if (skipped && !agreed && (o.isEmpty() || !seen)) {
+            // Подминато място, което само един от двата прочита е разчел. Ако и
+            // той не е сигурен, това е щрих от чертеж и отпада без въпрос. Но
+            // насред изречение нищо не отпада, дори никой да не го чете.
+            if (inText && o.isEmpty() && isSureSign(s)) {
+                text.words << s;
+                for (qsizetype i = text.words.size() - s.size(); i < text.words.size(); ++i)
+                    text.words[i].line = line;
+            } else if (inText || seen) {
+                ask(line, o, s);
+                text.disputes.last().box |= boxOf(all);
+            }
+            for (int i : group.second)
+                placeOf[i] = int(text.words.size());
+            continue;
+        }
         if (s.isEmpty()) {
             // Вторият не вижда нищо тук. Знак без букви е прашинка, несигурна
             // дума - въпрос, а сигурната остава (и ИИ пропуска думи).
             const OcrWord &word = o.first();
-            if (word.doubtful || (word.confidence < 80 && letterCount(word.text) > 0))
-                ask(o, {});
-            else if (word.confidence >= 80 || letterCount(word.text) > 0)
+            if (word.doubtful || (word.confidence < 80 && OcrWords::letterCount(word.text) > 0))
+                ask(line, o, {});
+            else if (word.confidence >= 80 || OcrWords::letterCount(word.text) > 0)
                 text.words << o;
             continue;
         }
@@ -653,7 +754,7 @@ CheckedText OcrCompare::compare(const QList<OcrWord> &ours, const QList<OcrWord>
             if (settled)
                 text.words << *settled;
             else
-                ask(our, other);
+                ask(line, our, other);
         }
         for (int i : group.second)
             placeOf[i] = int(text.words.size());
@@ -679,6 +780,11 @@ CheckedText OcrCompare::compare(const QList<OcrWord> &ours, const QList<OcrWord>
         for (int i = run.first() - 1; i >= 0 && d.first == 0; --i)
             d.first = placeOf.value(i, 0);
         d.otherWords = pick(second, run);
+        // Вторият четец брои редовете по свой начин. С отрицателни номера
+        // пропуснатият текст не може да се смеси с нашите редове.
+        for (OcrWord &word : d.otherWords)
+            word.line = -1 - word.line;
+        d.line = d.otherWords.first().line;
         d.other = joined(d.otherWords);
         d.box = boxOf(d.otherWords);
         text.disputes << d;

@@ -5,7 +5,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QMap>
+#include <QHash>
 
 #include <algorithm>
 #include <cmath>
@@ -92,13 +92,17 @@ std::optional<QList<OcrWord>> NeuralReader::read(const QImage &page, const QList
                                                  const std::atomic_bool *stop) const
 {
     const QImage gray = page.convertToFormat(QImage::Format_Grayscale8);
-    QMap<int, QList<OcrWord>> lines; // номер на ред -> думите в него
-    for (const OcrWord &word : words)
+    QHash<int, QList<OcrWord>> lines; // номер на ред -> думите в него
+    QList<int> order;                 // номерата така, както се чете страницата
+    for (const OcrWord &word : words) {
+        if (!lines.contains(word.line))
+            order << word.line;
         lines[word.line] << word;
+    }
 
     QList<OcrWord> result;
-    for (auto line = lines.cbegin(); line != lines.cend(); ++line) {
-        const QList<Piece> pieces = piecesOf(line.value());
+    for (int line : std::as_const(order)) {
+        const QList<Piece> pieces = piecesOf(lines.value(line));
         for (Piece piece : pieces) {
             if (stop && *stop)
                 return std::nullopt;
@@ -117,7 +121,7 @@ std::optional<QList<OcrWord>> NeuralReader::read(const QImage &page, const QList
             const QList<OcrWord> read = decode(*output, m_letters, piece);
             for (OcrWord word : read) {
                 word.text = withHardSigns(word.text);
-                word.line = line.key();
+                word.line = line;
                 word.sure = Ocr::isKnownWord(word.text);
                 result << word;
             }
@@ -183,6 +187,9 @@ QList<OcrWord> NeuralReader::decode(const Tensor &output, const QStringList &let
     const int steps = int(output.shape.at(1)), choices = int(output.shape.at(2));
     const int space = choices - 1;
     const double stepWidth = double(piece.crop.width()) / steps; // в точки от снимката
+    // И най-широките букви ("ШЩ") са по-близо една до друга. Ако разстоянието е
+    // по-голямо, мрежата е прескочила нещо, например петно върху дума.
+    const double widest = 1.5 * piece.crop.height();
 
     QList<OcrWord> words;
     QString text;          // думата, която се сглобява в момента
@@ -212,6 +219,8 @@ QList<OcrWord> NeuralReader::decode(const Tensor &output, const QStringList &let
             finishWord();
         } else if (best != 0) {
             if (best != previous) { // нова буква
+                if ((step - to) * stepWidth > widest)
+                    finishWord();
                 if (text.isEmpty())
                     from = step;
                 else

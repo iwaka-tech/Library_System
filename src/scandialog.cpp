@@ -86,6 +86,11 @@ QString placesText(int n)
     return counted(n, QStringLiteral("място"), QStringLiteral("места"));
 }
 
+QString colored(const QString &color, const QString &text)
+{
+    return QStringLiteral("<span style='color:%1'>%2</span>").arg(color, text.toHtmlEscaped());
+}
+
 } // namespace
 
 ScanDialog::ScanDialog(QWidget *parent)
@@ -103,6 +108,8 @@ ScanDialog::ScanDialog(QWidget *parent)
     m_view->setMinimumSize(480, 320);
     m_cameraStatus = new QLabel;
     m_cameraStatus->setWordWrap(true);
+    m_distance = new QLabel;
+    m_distance->setWordWrap(true);
     m_shoot = new QPushButton;
     auto *fromFiles = new QPushButton(QStringLiteral("Добави снимки от файл…"));
 
@@ -132,6 +139,7 @@ ScanDialog::ScanDialog(QWidget *parent)
     left->addLayout(cameraRow);
     left->addWidget(m_view, 1);
     left->addWidget(m_cameraStatus);
+    left->addWidget(m_distance);
     left->addWidget(m_alert);
     auto *shootRow = new QHBoxLayout;
     shootRow->addWidget(m_shoot);
@@ -448,6 +456,7 @@ void ScanDialog::onPageChanged(int id)
     }
     updateRow(row);
     updateSummary();
+    updateDistance();
     updateAlert();
     updateCheckRow();
     if (m_place.id == id && page->isReady() && m_place.index < page->text.disputes.size())
@@ -498,6 +507,8 @@ void ScanDialog::updateRow(int row)
     }
     if (page->rotated != 0)
         tip += QStringLiteral("\nСнимката беше обърната и е изправена.");
+    if (page->tooFar)
+        tip += QStringLiteral("\nБуквите са дребни – снимана от по-близо, ще се прочете по-точно.");
     if (!page->note.isEmpty())
         tip += QStringLiteral("\nНе е проверена от ИИ. %1").arg(page->note);
     QListWidgetItem *item = m_pages->item(row);
@@ -512,6 +523,7 @@ void ScanDialog::updateAll()
     for (int row = 0; row < m_pages->count(); ++row)
         updateRow(row);
     updateSummary();
+    updateDistance();
     updateAlert();
     updateButtons();
     updateCheckRow();
@@ -542,6 +554,23 @@ void ScanDialog::updateSummary()
     if (open > 0)
         parts << QStringLiteral("<span style='color:%1'>%2 за проверка</span>").arg(kWarning, placesText(open));
     m_summary->setText(parts.join(QStringLiteral(" · ")));
+}
+
+// Съди се по последната снимка, която вече е прочетена. Щом камерата се
+// приближи, съветът сам изчезва.
+void ScanDialog::updateDistance()
+{
+    int last = -1;
+    for (int row = 0; row < m_pages->count(); ++row) {
+        const ScannedPage *page = m_reader->page(idAt(row));
+        if (page && page->state != ScannedPage::State::Reading && (last < 0 || idAt(row) > idAt(last)))
+            last = row;
+    }
+    const bool tooFar = last >= 0 && m_reader->page(idAt(last))->tooFar;
+    m_distance->setVisible(tooFar);
+    if (tooFar)
+        m_distance->setText(colored(kWarning, QStringLiteral("Буквите на стр. %1 са дребни. Приближете камерата, докато страницата "
+                                                             "изпълни кадъра – така ще се прочетат по-точно.").arg(last + 1)));
 }
 
 void ScanDialog::updateAlert()
@@ -683,9 +712,6 @@ void ScanDialog::openVisionSettings()
 
 void ScanDialog::updateCheckRow()
 {
-    const auto colored = [](const QString &color, const QString &text) {
-        return QStringLiteral("<span style='color:%1'>%2</span>").arg(color, text.toHtmlEscaped());
-    };
     const QList<int> unverified = m_reader->unverified();
     // Пак има смисъл да се опита само с Google - връзката може да се е върнала.
     m_checkMissing->setVisible(m_reader->usesVision() && !unverified.isEmpty());

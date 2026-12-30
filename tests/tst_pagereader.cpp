@@ -44,6 +44,7 @@ private slots:
     void networkChecksThePage();
     void pageStaysReadWhenTheNetworkFails();
     void badPhotoIsReportedWithoutWaitingForTheNetwork();
+    void distantPhotoIsStillChecked();
     void networkTakesOverWhenGoogleStops();
     void googleConfirmsAndDisputes();
     void takesAllFromGoogle();
@@ -158,6 +159,24 @@ void TestPageReader::badPhotoIsReportedWithoutWaitingForTheNetwork()
     reader.accept(id); // "Добре е така" - вече си струва
     QTRY_VERIFY_WITH_TIMEOUT(reader.page(id)->checkedBy == SecondReader::Network, 5000);
     QCOMPARE(checks.load(), 1);
+}
+
+// Дребните букви не правят снимката лоша: тя се проверява както всяка друга, а
+// съветът "Приближете камерата" само стига до прозореца.
+void TestPageReader::distantPhotoIsStillChecked()
+{
+    PageReader reader(nullptr, [](const QImage &page, const std::atomic_bool *stop) {
+        PageReading r = readsTwoWords(page, stop);
+        r.tooFar = true;
+        return r;
+    }, [](const QImage &, const QList<OcrWord> &words, QString *, const std::atomic_bool *) {
+        return std::optional(words);
+    });
+    const int id = reader.add(photo());
+    QTRY_COMPARE_WITH_TIMEOUT(reader.unfinished(), 0, 5000);
+    QVERIFY(reader.page(id)->tooFar);
+    QVERIFY(!reader.page(id)->isBad());
+    QVERIFY(reader.page(id)->checkedBy == SecondReader::Network);
 }
 
 // Google отказва (напр. свършил е лимитът): страницата не остава непроверена.

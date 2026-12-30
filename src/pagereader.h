@@ -40,6 +40,7 @@ struct ScannedPage
     QList<OcrWord> words; // нашият прочит, преди сравнението
     CheckedText text;     // прочетеното и спорните места
     QStringList problems; // защо да се снима пак (или защо изобщо не е прочетена)
+    bool tooFar = false;  // чете се, но от по-близо би се прочела по-точно
     bool accepted = false; // библиотекарят е казал "Добре е така" въпреки проблемите
     std::optional<SecondReader> checkedBy; // кой ИИ я е проверил; празно = никой
     QString note;         // защо не е проверена

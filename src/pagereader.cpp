@@ -121,6 +121,7 @@ void PageReader::onRead(int id, const PageReading &reading)
     page.words = reading.words;
     page.text = OcrCompare::alone(reading.words);
     page.problems = reading.error.isEmpty() ? reading.problems : QStringList{reading.error};
+    page.tooFar = reading.tooFar;
     // Лошата снимка ще се прави наново - съобщаваме веднага, без да чакаме ИИ.
     // Празните листове и чистите картинки също няма какво да се проверяват.
     if (page.problems.isEmpty() && !page.words.isEmpty())

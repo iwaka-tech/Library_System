@@ -311,7 +311,7 @@ void widenBrokenPlaces(QList<OcrWord> &words)
         OcrWord &word = words[i];
         const OcrWord *left = i > 0 && words[i - 1].line == word.line ? &words[i - 1] : nullptr;
         const OcrWord *right = i + 1 < words.size() && words[i + 1].line == word.line ? &words[i + 1] : nullptr;
-        const int letters = int(std::count_if(word.text.begin(), word.text.end(), [](QChar c) { return c.isLetterOrNumber(); }));
+        const int letters = int(OcrWords::letterCount(word.text));
         if (letters == 0 || (!left && !right))
             continue;
         const QRect around = (left ? left->box : right->box).united(right ? right->box : left->box);
@@ -398,10 +398,26 @@ bool OcrWords::isKnown(const QString &text, const WordList &words)
     return any;
 }
 
+qsizetype OcrWords::letterCount(const QString &text)
+{
+    return std::count_if(text.begin(), text.end(), [](QChar c) { return c.isLetterOrNumber(); });
+}
+
 bool OcrWords::isNumber(const QString &text)
 {
     static const QRegularExpression re(QStringLiteral("^[^\\w%°]*[+\\-–—<>~±]?\\d[\\d.,:/\\-–—]*[^\\w%°]*$"), kUnicode);
     return re.match(text).hasMatch();
+}
+
+int OcrWords::usualHeight(const QList<OcrWord> &words, int ifNone)
+{
+    if (words.isEmpty())
+        return ifNone;
+    QList<int> heights;
+    for (const OcrWord &word : words)
+        heights << word.box.height();
+    std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
+    return std::max(8, heights.at(heights.size() / 2));
 }
 
 double OcrWords::overlap(const QRect &a, const QRect &b)

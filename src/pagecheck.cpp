@@ -1,10 +1,18 @@
 #include "pagecheck.h"
 
+#include "hiddentext.h"
+#include "inkmap.h"
+#include "pagelines.h"
+#include "sheetfinder.h"
+#include "skippedtext.h"
+
 #include <QMap>
 #include <QTransform>
 
 #include <algorithm>
+#include <iterator>
 #include <numeric>
+#include <optional>
 
 namespace {
 
@@ -13,16 +21,27 @@ constexpr int kFewWords = 5;
 // Под тази средна увереност прочетеното е предимно грешно. При снимките,
 // с които е мерено, четливите страници са над 74, а обърнатите - под 50.
 constexpr double kPoorConfidence = 65;
+// Под толкова точки ширина на буквата грешките растат бързо (измерено, вж.
+// docs/ocr.md). Когато страница от учебник изпълва кадъра на камера с 1080
+// точки, буквите са широки 9-11 точки, а от скенер - над 20.
+constexpr double kSmallLetter = 9.5;
 
-int medianHeight(const QList<OcrWord> &words)
+// Колко широка е една буква, по средата между най-тесните и най-широките думи.
+// Празно = думите са твърде малко, за да се съди (корица, лист само с номер).
+//
+// Мери се ширината, защото височината понякога лъже: при шумна снимка Tesseract
+// дава за дума рамка, висока колкото целия ред.
+std::optional<double> letterWidth(const QList<OcrWord> &words)
 {
-    if (words.isEmpty())
-        return 30;
-    QList<int> heights;
-    for (const OcrWord &w : words)
-        heights << w.box.height();
-    std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
-    return std::max(8, heights.at(heights.size() / 2));
+    QList<double> widths;
+    for (const OcrWord &w : words) {
+        if (w.text.size() >= 4)
+            widths << double(w.box.width()) / double(w.text.size());
+    }
+    if (widths.size() < 20)
+        return std::nullopt;
+    std::nth_element(widths.begin(), widths.begin() + widths.size() / 2, widths.end());
+    return widths.at(widths.size() / 2);
 }
 
 // Колко "добър" е прочитът: общият брой букви в думите, в които Tesseract е сигурен.
@@ -36,6 +55,13 @@ qsizetype goodLetters(const QList<OcrWord> &words)
 bool isPoor(const QList<OcrWord> &words)
 {
     return words.size() < kFewWords || PageCheck::averageConfidence(words) < kPoorConfidence;
+}
+
+// Мястото, което първото четене е подминало, наистина ли е прочетено после?
+// (Там може да има и петно, стрелка или щрих от чертеж.)
+bool isClear(const OcrWord &word)
+{
+    return !word.skipped || (word.confidence >= 60 && !word.doubtful);
 }
 
 // "3 реда", "1 ред"
@@ -84,7 +110,7 @@ InkLook PageCheck::inkLook(const QImage &page, const QList<OcrWord> &words)
 
     // Листът се дели на квадратчета с височината на един ред. (Ако няма
     // прочетени думи - колкото е обичайният ред: около 70 на страница.)
-    const int cell = std::max(6, qRound((words.isEmpty() ? longEdge / 70.0 : medianHeight(words)) * scale));
+    const int cell = std::max(6, qRound(OcrWords::usualHeight(words, longEdge / 70) * scale));
     const int columns = width / cell, rows = height / cell;
     if (columns == 0 || rows == 0)
         return look;
@@ -101,21 +127,7 @@ InkLook PageCheck::inkLook(const QImage &page, const QList<OcrWord> &words)
                 covered[qsizetype(y) * columns + x] = true;
     }
 
-    // Тъмно е онова, което е поне с 14% по-тъмно от СРЕДНОТО ОКОЛО СЕБЕ СИ -
-    // така сянка върху листа не се брои за текст. Средното за всеки
-    // правоъгълник се смята с 4 събирания от таблица със суми:
-    // sums[y][x] = сборът на всички точки вляво и нагоре от (x, y).
-    QList<quint32> sums(qsizetype(width + 1) * (height + 1), 0);
-    const auto sum = [&sums, width](int x, int y) -> quint32 & { return sums[qsizetype(y) * (width + 1) + x]; };
-    for (int y = 0; y < height; ++y) {
-        const uchar *row = gray.constScanLine(y);
-        quint32 rowSum = 0;
-        for (int x = 0; x < width; ++x) {
-            rowSum += row[x];
-            sum(x + 1, y + 1) = sum(x + 1, y) + rowSum;
-        }
-    }
-    const int around = 2 * cell;
+    const InkMap ink(gray, 2 * cell);
     QList<int> dark(covered.size(), 0); // тъмни точки във всяко квадратче
     // За "прилича ли на текст": листът се дели на отвесни ивици по 6 квадратчета
     // (1-2 думи) и за всяка се броят непрочетените тъмни точки ред по ред.
@@ -123,13 +135,8 @@ InkLook PageCheck::inkLook(const QImage &page, const QList<OcrWord> &words)
     const int strips = std::max(1, columns / kStrip);
     QList<int> profile(qsizetype(strips) * height, 0);
     for (int y = 0; y < rows * cell; ++y) {
-        const uchar *row = gray.constScanLine(y);
-        const int top = std::max(0, y - around), bottom = std::min(height, y + around + 1);
         for (int x = 0; x < columns * cell; ++x) {
-            const int left = std::max(0, x - around), right = std::min(width, x + around + 1);
-            const double mean = double(sum(right, bottom) - sum(left, bottom) - sum(right, top) + sum(left, top))
-                                / ((right - left) * (bottom - top));
-            if (row[x] >= mean * 0.86)
+            if (!ink.at(x, y))
                 continue;
             const qsizetype index = qsizetype(y / cell) * columns + x / cell;
             ++dark[index];
@@ -192,7 +199,7 @@ InkLook PageCheck::inkLook(const QImage &page, const QList<OcrWord> &words)
     return look;
 }
 
-QStringList PageCheck::problemsOf(const QList<OcrWord> &words, const QSize &pageSize, const InkLook &ink)
+QStringList PageCheck::problemsOf(const QList<OcrWord> &words, const QSize &pageSize, const InkLook &ink, const QList<QRect> &pageLines)
 {
     if (words.size() < kFewWords) {
         if (ink.missedText())
@@ -203,7 +210,7 @@ QStringList PageCheck::problemsOf(const QList<OcrWord> &words, const QSize &page
         // Номер на страница или надпис под картинка стига: щом той се чете,
         // снимката е ясна.
         const bool clear = std::any_of(words.begin(), words.end(), [](const OcrWord &w) {
-            return w.confidence >= 70 && std::any_of(w.text.begin(), w.text.end(), [](QChar c) { return c.isLetterOrNumber(); });
+            return w.confidence >= 70 && OcrWords::letterCount(w.text) > 0;
         });
         return clear ? QStringList()
                      : QStringList{QStringLiteral("На нея не се вижда текст. Ако не е празна или само с картинка, снимайте я пак.")};
@@ -212,7 +219,7 @@ QStringList PageCheck::problemsOf(const QList<OcrWord> &words, const QSize &page
         return {QStringLiteral("Текстът се чете трудно – снимката е размазана, тъмна, от твърде далеч или обърната.")};
 
     QStringList problems;
-    const int letter = medianHeight(words);
+    const int letter = OcrWords::usualHeight(words, 30);
 
     if (ink.missedText())
         problems << QStringLiteral("Част от текста не може да се прочете – размазана е или е в сянка.");
@@ -233,7 +240,9 @@ QStringList PageCheck::problemsOf(const QList<OcrWord> &words, const QSize &page
         if (line.last().box.right() >= pageSize.width() - nearEdge)
             ++cutRight;
         for (qsizetype i = 1; i < line.size(); ++i) {
-            if (line[i].box.left() - line[i - 1].box.right() > 12 * letter) {
+            const QRect gap(line[i - 1].box.topRight(), line[i].box.bottomLeft());
+            const bool empty = std::none_of(pageLines.begin(), pageLines.end(), [&gap](const QRect &l) { return gap.intersects(l); });
+            if (gap.width() > 12 * letter && empty) {
                 ++withGap;
                 break;
             }
@@ -246,7 +255,8 @@ QStringList PageCheck::problemsOf(const QList<OcrWord> &words, const QSize &page
                                                              : QStringLiteral("отдясно");
         problems << QStringLiteral("Текстът е отрязан %1 (%2 опират в ръба на снимката).").arg(side, lines(std::max(cutLeft, cutRight)));
     }
-    // Отблясък: няколко реда имат голяма дупка по средата. Така изглежда и таблица.
+    // Отблясък: няколко реда имат голяма дупка по средата. Така изглежда и
+    // таблицата без рамка.
     if (withGap >= 3)
         problems << QStringLiteral("В %1 има голямо празно място по средата. Ако не е таблица, вероятно е отблясък.").arg(lines(withGap));
 
@@ -257,46 +267,95 @@ QStringList PageCheck::problemsOf(const QList<OcrWord> &words, const QSize &page
     return problems;
 }
 
+bool PageCheck::isTooFar(const QList<OcrWord> &words, const QSize &photo, const QRect &sheet)
+{
+    const std::optional<double> letter = letterWidth(words);
+    if (!letter || *letter >= kSmallLetter)
+        return false;
+    // Каква част от кадъра е заета? Около текста има и бели полета - затова,
+    // ако се съди по него, границата е по-ниска.
+    QRect used = sheet;
+    int limit = 90;
+    if (sheet.size() == photo) {
+        used = QRect();
+        for (const OcrWord &w : words)
+            used |= w.box;
+        limit = 70;
+    }
+    return used.width() * 100 < photo.width() * limit && used.height() * 100 < photo.height() * limit;
+}
+
 PageReading PageCheck::read(const QImage &page, const std::atomic_bool *stop)
 {
     PageReading result;
     result.page = page;
     const auto stopped = [stop] { return stop && *stop; };
 
-    auto words = Ocr::readWords(page, Ocr::Light::Even, &result.error, stop);
+    // Чете се само листът: масата около него обърква Tesseract, рамките на
+    // таблиците - също. Накрая местата на думите се преместват обратно - от
+    // листа към цялата снимка.
+    QList<QRect> pageLines;
+    const auto findSheet = [&pageLines](const QImage &photo) {
+        Sheet sheet = SheetFinder::find(photo);
+        sheet.image = PageLines::erased(sheet.image, &pageLines);
+        return sheet;
+    };
+    Sheet sheet = findSheet(page);
+    auto words = Ocr::readWords(sheet.image, Ocr::Light::Even, &result.error, stop);
     if (!words)
         return result;
-    InkLook ink = inkLook(page, *words);
+    InkLook ink = inkLook(sheet.image, *words);
 
     // Има редове, които не са прочетени. Най-честата причина е сянка: една
     // граница тъмно/светло за целия лист "удавя" част от текста.
     if (ink.missedText() && !stopped()) {
-        const auto again = Ocr::readWords(page, Ocr::Light::Uneven, nullptr, stop);
+        const auto again = Ocr::readWords(sheet.image, Ocr::Light::Uneven, nullptr, stop);
         if (again && goodLetters(*again) > goodLetters(*words)) {
             words = again;
-            ink = inkLook(page, *words);
+            ink = inkLook(sheet.image, *words);
         }
     }
 
     // Почти нищо не се чете или думите "стоят" изправени: снимана е наопаки или настрани.
     const bool sideways = isSideways(*words);
     if ((sideways || isPoor(*words)) && ink.cells > 0 && !stopped()) {
-        int degrees = Ocr::rotationToUpright(page, stop);
+        int degrees = Ocr::rotationToUpright(sheet.image, stop);
         if (degrees == 0 && sideways)
             degrees = 270; // само така завъртян текст Tesseract успява да прочете и без да се изправи
         if (degrees != 0 && !stopped()) {
             const QImage turned = page.transformed(QTransform().rotate(degrees));
-            const auto upright = Ocr::readWords(turned, Ocr::Light::Even, nullptr, stop);
+            const Sheet turnedSheet = findSheet(turned);
+            const auto upright = Ocr::readWords(turnedSheet.image, Ocr::Light::Even, nullptr, stop);
             if (upright && !isSideways(*upright) && (sideways ? !isPoor(*upright) : goodLetters(*upright) > goodLetters(*words))) {
                 words = upright;
-                ink = inkLook(turned, *words);
+                sheet = turnedSheet;
+                ink = inkLook(sheet.image, *words);
                 result.page = turned;
                 result.rotated = degrees;
             }
         }
     }
 
+    // Останало ли е нещо непрочетено? Лошата снимка и без това ще се прави пак.
+    if (!stopped() && (words->size() < kFewWords || !isPoor(*words))) {
+        SkippedText::complete(&*words, sheet.image, [stop](const QImage &list) {
+            return Ocr::readWords(list, Ocr::Light::Even, nullptr, stop, Ocr::Layout::Lines).value_or(QList<OcrWord>());
+        });
+        HiddenText::mark(&*words, sheet.image);
+    }
+
+    // За качеството на снимката се съди само по ясно прочетеното.
+    QList<OcrWord> clear;
+    std::copy_if(words->cbegin(), words->cend(), std::back_inserter(clear), isClear);
+    ink = inkLook(sheet.image, clear);
+    for (QList<OcrWord> *list : {&*words, &clear}) {
+        for (OcrWord &word : *list)
+            word.box.translate(sheet.box.topLeft());
+    }
+    for (QRect &line : pageLines)
+        line.translate(sheet.box.topLeft());
     result.words = *words;
-    result.problems = problemsOf(*words, result.page.size(), ink);
+    result.problems = problemsOf(clear, result.page.size(), ink, pageLines);
+    result.tooFar = isTooFar(clear, result.page.size(), sheet.box);
     return result;
 }

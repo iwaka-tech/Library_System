@@ -126,18 +126,6 @@ QString digitOrLetter(const QString &text, const QString &other)
     return {};
 }
 
-// Обичайната височина на думите на страницата - за увеличението на изрязъка.
-int usualHeight(const QList<OcrWord> &words)
-{
-    QList<int> heights;
-    for (const OcrWord &word : words)
-        heights << word.box.height();
-    if (heights.isEmpty())
-        return 20;
-    std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
-    return heights.at(heights.size() / 2);
-}
-
 } // namespace
 
 ReviewPanel::ReviewPanel(QWidget *parent)
@@ -174,10 +162,12 @@ ReviewPanel::ReviewPanel(QWidget *parent)
     m_all = new QPushButton;
     m_all->setAutoDefault(false);
     m_all->setFocusPolicy(Qt::NoFocus);
-    // Мястото му остава и когато е скрит - бутоните да не се местят под мишката.
-    QSizePolicy keepPlace = m_all->sizePolicy();
-    keepPlace.setRetainSizeWhenHidden(true);
-    m_all->setSizePolicy(keepPlace);
+    // Мястото им остава и когато са скрити - бутоните да не се местят под мишката.
+    for (QWidget *hidden : {static_cast<QWidget *>(m_all), static_cast<QWidget *>(m_other), static_cast<QWidget *>(m_otherBy)}) {
+        QSizePolicy keepPlace = hidden->sizePolicy();
+        keepPlace.setRetainSizeWhenHidden(true);
+        hidden->setSizePolicy(keepPlace);
+    }
 
     auto *answers = new QGridLayout;
     answers->setColumnStretch(0, 1);
@@ -230,13 +220,24 @@ void ReviewPanel::showDispute(int number, const ScannedPage &page, int index)
     m_where->setText(QStringLiteral("<b>Стр. %1</b> · място %2 от %3%4")
                          .arg(number).arg(index + 1).arg(page.text.disputes.size())
                          .arg(answer == Dispute::Answer::Open ? QString() : QStringLiteral(" · отговорено")));
-    m_photo->show(page.imagePath, m_dispute.box, usualHeight(page.words));
+    m_photo->show(page.imagePath, m_dispute.box, OcrWords::usualHeight(page.words, 20));
     m_ours->show(m_dispute.ours, answer == Dispute::Answer::Ours);
     m_other->show(m_dispute.other, answer == Dispute::Answer::Other);
     m_oursBy->setText((page.checkedBy ? QStringLiteral("програмата") : QStringLiteral("първи прочит"))
                       + digitOrLetter(m_dispute.ours, m_dispute.other));
     m_otherBy->setText((page.checkedBy ? QStringLiteral("ИИ") : QStringLiteral("втори прочит"))
                        + digitOrLetter(m_dispute.other, m_dispute.ours));
+    // Никой не е прочел мястото: остава да се напише или да се каже, че е петно.
+    const bool unread = m_dispute.ours.isEmpty() && m_dispute.other.isEmpty();
+    // Около петното и двамата са прочели едно и също. Пита се липсва ли нещо.
+    const bool same = m_dispute.covered && m_dispute.other == m_dispute.ours;
+    if (unread)
+        m_oursBy->setText(QStringLiteral("само петно"));
+    else if (same)
+        m_oursBy->setText(QStringLiteral("нищо не липсва"));
+    m_other->setVisible(!unread && !same);
+    m_otherBy->setVisible(!unread && !same);
+    m_typed->setPlaceholderText(unread ? QStringLiteral("Какво пише тук?") : QString());
     // Полето е попълнено, за да се смени само сгрешената буква.
     m_typed->setText(answer == Dispute::Answer::Typed ? m_dispute.typed
                      : m_dispute.ours.isEmpty()       ? m_dispute.other

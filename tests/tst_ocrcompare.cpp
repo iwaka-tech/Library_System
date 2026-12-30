@@ -23,11 +23,21 @@ private slots:
     void asksOnlyForTheWrongWord();
     void gluedWordsAreSplit_data() { eachReader(); }
     void gluedWordsAreSplit();
+    void wordOrderIsKept_data() { eachReader(); }
+    void wordOrderIsKept();
     void missedTextIsOneQuestion();
+    void skippedPlaceIsDecided_data();
+    void skippedPlaceIsDecided();
+    void answerStaysInItsLine();
+    void coveredWordIsAlwaysAsked_data() { eachReader(); }
+    void coveredWordIsAlwaysAsked();
+    void oneBlotIsOneQuestion();
+    void unreadPartOfWordIsAsked();
     void dirtIsRemovedButSureWordsStay_data() { eachReader(); }
     void dirtIsRemovedButSureWordsStay();
     void answersChangeTheText();
     void withoutSecondReadingAsksOnlyForDoubtfulWords();
+    void withoutSecondReadingUnclearPlacesAreLeftOut();
     void manyDisputesMeanABadPhoto();
 
 private:
@@ -207,6 +217,9 @@ void TestOcrCompare::decidesWithNetwork_data()
     // Колко е сигурна мрежата.
     row("не е сигурна", "сърцето", "95!", "сърцата", "40!", "сърцето", false);
     row("не е сигурна, но азбуката е друга", "Ya.", "86!", "Чл.", "30!", "Ya.", true);
+    row("не е сигурна, но вижда цяла дума", "лесна", "92!", "телесна", "58", "лесна", true);
+    row("не е сигурна, но вижда много повече", "есен", "92!", "телеснат", "58", "есен", true);
+    row("не е сигурна и вижда друга дума", "сърцето", "95!", "сърцатаа", "40", "сърцето", false);
     // Знаци, които Tesseract не познава или винаги бърка.
     row("номер", "Ne", "80", "№", "95", "№", false);
     row("киселинност", "РН", "85", "рН", "88", "pH", false);
@@ -284,6 +297,24 @@ void TestOcrCompare::gluedWordsAreSplit()
     QCOMPARE(textsOf(text.result()), QStringList({"м", "и", "текст"}));
 }
 
+// Рамката на първата дума е сгрешена и покрива целия ред, а "в" стои малко
+// встрани при втория четец. Редът на думите пак трябва да е от страницата.
+void TestOcrCompare::wordOrderIsKept()
+{
+    QFETCH(SecondReader, reader);
+    QList<OcrWord> ours, second;
+    const QStringList texts{QStringLiteral("място,"), QStringLiteral("а"), QStringLiteral("не"), QStringLiteral("в"), QStringLiteral("шкафа.")};
+    for (int i = 0; i < texts.size(); ++i) {
+        ours << word(texts.at(i), i);
+        second << word(texts.at(i), i);
+    }
+    ours[0].box.setWidth(480);
+    second[3].box.translate(-50, 0);
+    const CheckedText text = OcrCompare::compare(ours, second, reader);
+    QCOMPARE(textsOf(text.result()), texts);
+    QCOMPARE(text.disputes.size(), 0);
+}
+
 void TestOcrCompare::missedTextIsOneQuestion()
 {
     // Google вижда "пропуснат текст тук" между две думи, които са ясни на всички.
@@ -295,7 +326,180 @@ void TestOcrCompare::missedTextIsOneQuestion()
     QCOMPARE(text.disputes[0].other, QStringLiteral("пропуснат текст")); // самотната точка е прашинка
     QCOMPARE(textsOf(text.result()), QStringList({"преди", "след"}));
     text.disputes[0].answer = Answer::Other;
-    QCOMPARE(textsOf(text.result()), QStringList({"преди", "пропуснат", "текст", "след"})); // на точното място
+    const QList<OcrWord> result = text.result();
+    QCOMPARE(textsOf(result), QStringList({"преди", "пропуснат", "текст", "след"})); // на точното място
+    text.disputes[0].answer = Answer::Typed;
+    text.disputes[0].typed = QStringLiteral("пропуснат");
+    for (const OcrWord &w : ours) { // и не се смесва с нашите редове
+        QVERIFY(w.line != result[1].line && w.line != result[2].line);
+        QVERIFY(w.line != text.result()[1].line);
+    }
+}
+
+// Място, което Tesseract първо е подминал. Може да е число от таблица, но може
+// и да е стрелка или щрих от чертеж.
+void TestOcrCompare::skippedPlaceIsDecided_data()
+{
+    QTest::addColumn<QString>("ours");
+    QTest::addColumn<double>("ourConfidence");
+    QTest::addColumn<QString>("second");
+    QTest::addColumn<double>("secondConfidence");
+    QTest::addColumn<SecondReader>("reader");
+    QTest::addColumn<bool>("alone");       // само ли е на реда си, или е насред изречение
+    QTest::addColumn<QString>("expected"); // текстът; "?" отзад = с въпрос
+    const auto row = [](const char *name, const char *ours, double ourConfidence, const char *second, double secondConfidence,
+                        const char *expected, SecondReader reader = SecondReader::Network, bool alone = false) {
+        QTest::newRow(name) << QString::fromUtf8(ours) << ourConfidence << QString::fromUtf8(second) << secondConfidence << reader
+                            << alone << QString::fromUtf8(expected);
+    };
+    const auto spot = [&row](const char *name, const char *ours, double ourConfidence, const char *second, double secondConfidence,
+                             const char *expected, SecondReader reader = SecondReader::Network) {
+        row(name, ours, ourConfidence, second, secondConfidence, expected, reader, true);
+    };
+    row("и двамата го четат", "1900", 95, "1900", 99, "на 1900 часа");
+    row("четат го еднакво, но несигурно", "8", 90, "8", 70, "на 8 часа");
+    row("различни цифри", "9", 70, "5", 99, "на 9 часа ?");
+    row("чете го само мрежата", "", 0, "15", 98, "на часа ?");
+    spot("дума, която вижда само мрежата", "", 0, "персонала.", 45, "на часа ?");
+    row("буква, в която никой не е сигурен", "", 0, "h", 68, "на часа ?"); // "а h – ръстът"
+    row("не се чете от никого", "", 0, "", 0, "на часа ?");
+    row("прилича на черта", "", 0, "____", 95, "на часа ?");
+    row("знак от формула", "", 0, "=", 99, "на = часа"); // "P = U . I"
+    row("бегло видян знак", "", 0, "=", 70, "на часа ?");
+    row("мярка, която вижда само Tesseract", "ml,", 90, "", 0, "на ml, часа ?");
+    row("мярка, която мрежата чете бегло", "ml,", 90, "тл,", 42, "на ml, часа");
+    spot("мрежата не е сигурна в знака", "", 0, "1", 80, "на часа");
+    spot("номер на страница", "", 0, "8", 97, "на часа ?");
+    spot("мярка в клетка", "5 ml", 88, "", 0, "на 5 ml часа ?");
+    spot("щрих от чертеж", "", 0, "____", 95, "на часа");
+    spot("стрелка, прочетена като знак", "", 0, "+", 95, "на часа");
+    spot("никой не вижда текст", "", 0, "", 0, "на часа");
+    row("чете го само Tesseract", "Важно!", 92, "", 0, "на Важно! часа ?");
+    spot("Tesseract вижда буква в петно", "Я", 90, "", 0, "на часа");
+    spot("Tesseract вижда дума встрани", "Важно!", 92, "", 0, "на Важно! часа ?");
+    row("Tesseract не е сигурен в думата", "ее.л", 40, "", 0, "на ее.л часа ?");
+    spot("Tesseract вижда дума в чертеж", "ее.л", 40, "", 0, "на часа");
+    row("знак между две думи", ":", 92, "", 0, "на : часа"); // "30 : 2"
+    row("прашинка между две думи", ":", 60, "", 0, "на часа");
+    row("чете го само Google", "", 0, "15", 80, "на часа ?", SecondReader::Google);
+    spot("Google не е сигурен в знака", "", 0, "1", 40, "на часа", SecondReader::Google);
+}
+
+void TestOcrCompare::skippedPlaceIsDecided()
+{
+    QFETCH(QString, ours);
+    QFETCH(double, ourConfidence);
+    QFETCH(QString, second);
+    QFETCH(double, secondConfidence);
+    QFETCH(SecondReader, reader);
+    QFETCH(bool, alone);
+    QFETCH(QString, expected);
+    OcrWord place = word(ours, 1, ourConfidence);
+    place.skipped = true;
+    if (alone)
+        place.line += 5;
+    QList<OcrWord> read{word("на", 0), word("часа", 2)};
+    if (!second.isEmpty())
+        read.insert(1, word(second, 1, secondConfidence));
+    for (OcrWord &w : read)
+        w.line = 9; // вторият четец брои редовете по свой начин
+    CheckedText text = OcrCompare::compare({word("на", 0), place, word("часа", 2)}, read, reader);
+    QCOMPARE(textsOf(text.result()).join(QLatin1Char(' ')) + (text.disputes.isEmpty() ? "" : " ?"), expected);
+    for (const OcrWord &w : text.result())
+        QVERIFY(w.line == 0 || w.line == place.line);
+    if (text.disputes.isEmpty())
+        return;
+    QCOMPARE(text.disputes.size(), 1);
+    QCOMPARE(text.disputes[0].ours, ours);
+    QCOMPARE(text.disputes[0].other, second);
+    QVERIFY(text.disputes[0].box.contains(place.box)); // библиотекарят вижда цялото място
+    text.disputes[0].answer = Answer::Other; // отговорът отива точно на мястото
+    QCOMPARE(textsOf(text.result()).join(QLatin1Char(' ')), QStringLiteral("на %1 часа").arg(second).simplified());
+    text.disputes[0].answer = Answer::Typed;
+    text.disputes[0].typed = QStringLiteral("8");
+    QCOMPARE(textsOf(text.result()), QStringList({"на", "8", "часа"}));
+    QCOMPARE(text.result()[1].line, place.line);
+}
+
+// В PDF файла думите от един ред трябва да останат на един ред.
+void TestOcrCompare::answerStaysInItsLine()
+{
+    QList<OcrWord> ours{word("на", 0, 95, 4), word("", 1, 0, 4), word("часа", 2, 95, 4)};
+    ours[1].skipped = true;
+    QList<OcrWord> google{word("на", 0, 95, 4), word("6", 1, 99, 4), word("часа", 2, 95, 4)};
+    for (OcrWord &w : google)
+        w.line = 9; // Google брои редовете по свой начин
+    CheckedText text = OcrCompare::compare(ours, google, SecondReader::Google);
+    QCOMPARE(text.disputes.size(), 1);
+    for (Answer answer : {Answer::Other, Answer::Typed}) {
+        text.disputes[0].answer = answer;
+        text.disputes[0].typed = QStringLiteral("8");
+        const QList<OcrWord> result = text.result();
+        QCOMPARE(result.size(), 3);
+        QCOMPARE(result[1].line, 4);
+    }
+}
+
+// "намалява" с петно върху втората половина: и двата прочита са "нама".
+void TestOcrCompare::coveredWordIsAlwaysAsked()
+{
+    QFETCH(SecondReader, reader);
+    QList<OcrWord> ours{word("тежестта", 0), word("нама", 1), word("бързо", 2)};
+    ours[1].covered = true;
+    ours[1].sure = true;
+    for (bool isAlone : {false, true}) {
+        CheckedText text = isAlone ? OcrCompare::alone(ours)
+                                   : OcrCompare::compare(ours, {word("тежестта", 0), word("нама", 1), word("бързо", 2)}, reader);
+        QCOMPARE(text.disputes.size(), 1);
+        QVERIFY(text.disputes[0].covered);
+        QCOMPARE(text.disputes[0].ours, QStringLiteral("нама"));
+        QCOMPARE(text.disputes[0].other, QStringLiteral("нама")); // празно би значело, че там няма текст
+        QCOMPARE(text.disputes[0].box, ours[1].box);
+        for (Answer answer : {Answer::Ours, Answer::Other}) {
+            text.disputes[0].answer = answer;
+            QCOMPARE(textsOf(text.result()), QStringList({"тежестта", "нама", "бързо"}));
+        }
+        text.disputes[0].answer = Answer::Typed;
+        text.disputes[0].typed = QStringLiteral("намалява");
+        QCOMPARE(textsOf(text.result()), QStringList({"тежестта", "намалява", "бързо"}));
+    }
+}
+
+// Върху "пациента" има петно, а Tesseract е прочел там две думи: "паций" и "р".
+void TestOcrCompare::oneBlotIsOneQuestion()
+{
+    QList<OcrWord> ours{word("досието", 0), word("паций", 1), word("р", 2), word("всяка", 3), word("сутрин", 4)};
+    ours[0].box.setRight(ours[1].box.left() - 1); // трите рамки се допират,
+    ours[1].box.setRight(ours[2].box.left() - 1);
+    ours[1].covered = ours[2].covered = true;     // но петното е само върху двете
+    ours[3].covered = ours[4].covered = true;     // а това са още две петна
+    const QList<OcrWord> network{word("досието", 0), word("паци", 1), word("всяка", 3), word("сутрин", 4)};
+    CheckedText text = OcrCompare::compare(ours, network, SecondReader::Network);
+    QCOMPARE(text.disputes.size(), 3);
+    QCOMPARE(text.disputes[0].ours, QStringLiteral("паций р"));
+    QCOMPARE(text.disputes[0].other, QStringLiteral("паци"));
+    QCOMPARE(text.disputes[1].ours, QStringLiteral("всяка"));
+    QCOMPARE(text.disputes[2].ours, QStringLiteral("сутрин"));
+    text.disputes[0].answer = Answer::Typed;
+    text.disputes[0].typed = QStringLiteral("пациента");
+    QCOMPARE(textsOf(text.result()), QStringList({"досието", "пациента", "всяка", "сутрин"}));
+}
+
+// До "се" има непрочетено място, а мрежата е сляла двете: "се»". Буквите са
+// същите, но мястото не бива да се забрави.
+void TestOcrCompare::unreadPartOfWordIsAsked()
+{
+    QList<OcrWord> ours{word("Маншетът", 0), word("се", 1), word("", 2, 0), word("под", 3)};
+    ours[2].skipped = true;
+    OcrWord both = word("се»", 1, 90);
+    both.box = ours[1].box | ours[2].box.adjusted(0, 0, -20, 0);
+    CheckedText text = OcrCompare::compare(ours, {word("Маншетът", 0), both, word("под", 3)}, SecondReader::Network);
+    QCOMPARE(text.disputes.size(), 1);
+    QVERIFY(text.disputes[0].covered);
+    QCOMPARE(text.disputes[0].box, ours[1].box | ours[2].box); // библиотекарят вижда цялото място
+    text.disputes[0].answer = Answer::Typed;
+    text.disputes[0].typed = QStringLiteral("се поставя");
+    QCOMPARE(textsOf(text.result()), QStringList({"Маншетът", "се поставя", "под"}));
 }
 
 void TestOcrCompare::dirtIsRemovedButSureWordsStay()
@@ -333,13 +537,48 @@ void TestOcrCompare::withoutSecondReadingAsksOnlyForDoubtfulWords()
     OcrWord doubtful = word("ОбрИВ", 1, 50);
     doubtful.doubtful = true;
     doubtful.other = QStringLiteral("O6pMB");
-    CheckedText text = OcrCompare::alone({word("ясно", 0), doubtful});
-    QCOMPARE(text.disputes.size(), 1);
+    OcrWord spelled = word("Се", 2, 50); // двата модела се различават само по изписването
+    spelled.doubtful = true;
+    spelled.other = QStringLiteral("се");
+    CheckedText text = OcrCompare::alone({word("ясно", 0), doubtful, spelled});
+    QCOMPARE(text.disputes.size(), 2);
     QCOMPARE(text.disputes[0].ours, QStringLiteral("ОбрИВ"));
     QCOMPARE(text.disputes[0].other, QStringLiteral("O6pMB"));
+    QCOMPARE(text.disputes[1].ours, QStringLiteral("Се"));
+    QCOMPARE(text.disputes[1].other, QString()); // не е друг прочит
     text.disputes[0].answer = Answer::Typed;
     text.disputes[0].typed = QStringLiteral("обрив");
-    QCOMPARE(textsOf(text.result()), QStringList({"ясно", "обрив"}));
+    QCOMPARE(textsOf(text.result()), QStringList({"ясно", "обрив", "Се"}));
+}
+
+// Без втори четец няма кой да каже дали двете чертички са "Я". Извън текста
+// такова място отпада, а насред изречение се пита.
+void TestOcrCompare::withoutSecondReadingUnclearPlacesAreLeftOut()
+{
+    QList<OcrWord> ours{word("на", 0), word("", 1, 0), word("Я", 2, 40), word("6", 3, 96), word("пострадалите", 4, 70), word("часа", 5)};
+    for (int i = 1; i <= 4; ++i) {
+        ours[i].skipped = true;
+        ours[i].line += i;
+    }
+    ours[4].doubtful = true;
+    CheckedText text = OcrCompare::alone(ours);
+    QCOMPARE(textsOf(text.words), QStringList({"на", "6", "пострадалите", "часа"}));
+    QCOMPARE(text.disputes.size(), 1);
+    QCOMPARE(text.disputes[0].ours, QStringLiteral("пострадалите"));
+    QCOMPARE(text.disputes[0].first, 2); // мястото е по новото броене
+
+    for (OcrWord &w : ours)
+        w.line = 7;
+    text = OcrCompare::alone(ours);
+    QCOMPARE(textsOf(text.words), QStringList({"на", "Я", "6", "пострадалите", "часа"}));
+    QCOMPARE(text.disputes.size(), 3);
+    QCOMPARE(text.disputes[0].ours + text.disputes[0].other, QString()); // мястото, което не се чете
+    QCOMPARE(text.disputes[0].box, ours[1].box);
+    QCOMPARE(text.disputes[1].ours, QStringLiteral("Я"));
+    text.disputes[0].answer = Answer::Typed;
+    text.disputes[0].typed = QStringLiteral("точно");
+    QCOMPARE(textsOf(text.result()), QStringList({"на", "точно", "Я", "6", "пострадалите", "часа"}));
+    QCOMPARE(text.result()[1].line, 7);
 }
 
 void TestOcrCompare::manyDisputesMeanABadPhoto()

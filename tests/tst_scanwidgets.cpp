@@ -28,6 +28,8 @@ private slots:
     void movesPagesWithinTheList();
     void findsWhereThePageWillLand();
     void answersWithKeysAndText();
+    void unreadPlaceIsTypedOrDropped();
+    void coveredWordHasOneReading();
     void tellsDigitFromLetter();
     void acceptAllIsOnlyForGoogle();
     void messageHidesTheQuestion();
@@ -178,6 +180,69 @@ void TestScanWidgets::answersWithKeysAndText()
     edit->setText(QStringLiteral("сърпе"));
     QTest::keyClick(edit, Qt::Key_Return);
     QCOMPARE(last(), Answer::Other);
+}
+
+// Никой не е прочел мястото: или се пише на ръка, или е петно.
+void TestScanWidgets::unreadPlaceIsTypedOrDropped()
+{
+    ReviewPanel panel;
+    panel.showDispute(3, pageWith(QString(), QString()), 0);
+    panel.show();
+    panel.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&panel));
+    QSignalSpy answered(&panel, &ReviewPanel::answered);
+    QVERIFY(texts(panel).contains(QStringLiteral("само петно")));
+    auto *edit = panel.findChild<QLineEdit *>();
+    QCOMPARE(edit->placeholderText(), QStringLiteral("Какво пише тук?"));
+
+    QTest::keyClick(&panel, Qt::Key_2); // вторият бутон е скрит: и там нямаше да пише нищо
+    QCOMPARE(answered.size(), 0);
+    QTest::keyClick(&panel, Qt::Key_1);
+    QCOMPARE(answered.size(), 1);
+    QCOMPARE(answered.last().at(0).value<Answer>(), Answer::Ours);
+    edit->setFocus();
+    QTest::keyClicks(edit, "15");
+    QTest::keyClick(edit, Qt::Key_Return);
+    QCOMPARE(answered.last().at(0).value<Answer>(), Answer::Typed);
+    QCOMPARE(answered.last().at(1).toString(), QStringLiteral("15"));
+
+    // Следващото място пак е с два прочита.
+    panel.showDispute(4, pageWith(QStringLiteral("9"), QStringLiteral("5")), 0);
+    QTest::keyClick(&panel, Qt::Key_2);
+    QCOMPARE(answered.last().at(0).value<Answer>(), Answer::Other);
+    QVERIFY(edit->placeholderText().isEmpty() && !texts(panel).contains(QStringLiteral("само петно")));
+}
+
+// Половината дума е под петно, а двата прочита са еднакви: пита се липсва ли нещо.
+void TestScanWidgets::coveredWordHasOneReading()
+{
+    const auto covered = [](const QString &ours, const QString &other) {
+        ScannedPage page = pageWith(ours, other);
+        page.text.disputes[0].covered = true;
+        return page;
+    };
+    ReviewPanel panel;
+    panel.show();
+    panel.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&panel));
+    QSignalSpy answered(&panel, &ReviewPanel::answered);
+    panel.showDispute(3, covered(QStringLiteral("нама"), QStringLiteral("нама")), 0);
+    QVERIFY(texts(panel).contains(QStringLiteral("нищо не липсва")));
+    QCOMPARE(panel.findChild<QLineEdit *>()->text(), QStringLiteral("нама")); // остава да се допише
+    QTest::keyClick(&panel, Qt::Key_2);
+    QCOMPARE(answered.size(), 0);
+    QTest::keyClick(&panel, Qt::Key_1);
+    QCOMPARE(answered.last().at(0).value<Answer>(), Answer::Ours);
+    // Другият прочит е различен: вижда повече или не вижда текст (петното е прочетено
+    // като буква). И двете са възможен отговор.
+    for (const QString &other : {QStringLiteral("намалява"), QString()}) {
+        panel.showDispute(3, covered(QStringLiteral("нама"), other), 0);
+        QVERIFY(!texts(panel).contains(QStringLiteral("нищо не липсва")));
+        answered.clear();
+        QTest::keyClick(&panel, Qt::Key_2);
+        QCOMPARE(answered.size(), 1);
+        QCOMPARE(answered.last().at(0).value<Answer>(), Answer::Other);
+    }
 }
 
 void TestScanWidgets::tellsDigitFromLetter()

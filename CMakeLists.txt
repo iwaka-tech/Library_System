@@ -77,6 +77,16 @@ qt_add_library(librarycore STATIC
     src/ocrwords.cpp
     src/ocr.h
     src/ocr.cpp
+    src/sheetfinder.h
+    src/sheetfinder.cpp
+    src/inkmap.h
+    src/inkmap.cpp
+    src/pagelines.h
+    src/pagelines.cpp
+    src/skippedtext.h
+    src/skippedtext.cpp
+    src/hiddentext.h
+    src/hiddentext.cpp
     src/pagecheck.h
     src/pagecheck.cpp
     src/onnxmodel.h
@@ -234,6 +244,10 @@ add_library_test(tst_vision)
 add_library_test(tst_searchablepdf)
 add_library_test(tst_pagereader)
 add_library_test(tst_pagecheck)
+add_library_test(tst_sheetfinder)
+add_library_test(tst_pagelines)
+add_library_test(tst_skippedtext)
+add_library_test(tst_hiddentext)
 add_library_test(tst_readingstats)
 add_library_test(tst_inquiries)
 add_library_test(tst_tutorials)

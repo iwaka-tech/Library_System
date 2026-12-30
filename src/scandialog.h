@@ -61,6 +61,7 @@ private:
     void updateRow(int row);
     void updateAll();
     void updateSummary();
+    void updateDistance();
     void updateAlert();
     void updateButtons();
     void retake();
@@ -105,6 +106,7 @@ private:
     QComboBox *m_cameras = nullptr;
     QVideoWidget *m_view = nullptr;
     QLabel *m_cameraStatus = nullptr;
+    QLabel *m_distance = nullptr; // "Приближете камерата…"
     QPushButton *m_shoot = nullptr;
 
     QFrame *m_alert = nullptr;

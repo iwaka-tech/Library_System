@@ -24,6 +24,8 @@ struct OcrWord
     QString other;          // вторият прочит на същото място, ако е различен
     bool doubtful = false;  // вероятно е сгрешена - иска проверка
     bool sure = false;      // потвърдена е от речника или от правило (напр. "mg" след число)
+    bool skipped = false;   // първото четене е подминало мястото (вж. skippedtext.h); без текст = и второто не го е прочело
+    bool covered = false;   // част от мястото ѝ е закрита (вж. hiddentext.h) - може да липсват букви
 };
 
 // Речник: подредени думи с малки букви. Търсенето е двоично - за 340 000 думи
@@ -65,8 +67,14 @@ QString core(const QString &text);
 // Всички думи в текста ли са в речника? "по-добре" се проверява на части.
 bool isKnown(const QString &text, const WordList &words);
 
+// Колко букви и цифри има в текста.
+qsizetype letterCount(const QString &text);
+
 // Число, евентуално със знаци около него: "36,9", "18–22", "(1985".
 bool isNumber(const QString &text);
+
+// Обичайната височина на думите. ifNone - ако няма нито една.
+int usualHeight(const QList<OcrWord> &words, int ifNone);
 
 // Каква част от по-малкия правоъгълник е покрита от другия (0-1).
 // Над 0.5 = двата правоъгълника са едно и също място на страницата.

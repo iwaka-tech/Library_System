@@ -21,6 +21,8 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -104,22 +106,93 @@ QByteArray readFile(const QString &path)
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+// Четирите съседни точки, от които се смята една точка от увеличената снимка,
+// и колко тежи всяка от тях.
+struct Near4
+{
+    int index[4];
+    float weight[4];
+};
+
+QList<Near4> near4(int from, int to)
+{
+    QList<Near4> result;
+    result.reserve(to);
+    for (int i = 0; i < to; ++i) {
+        const double at = (i + 0.5) * from / to - 0.5; // мястото ѝ в малката снимка
+        const int base = int(std::floor(at));
+        const double t = at - base, t2 = t * t, t3 = t2 * t;
+        // Кривата на Catmull-Rom. Сборът на теглата винаги е 1, а крайните две
+        // са отрицателни - те пазят ръба рязък.
+        const double weights[4] = {(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2};
+        Near4 near;
+        for (int k = 0; k < 4; ++k) {
+            near.index[k] = std::clamp(base - 1 + k, 0, from - 1);
+            near.weight[k] = float(weights[k]);
+        }
+        result << near;
+    }
+    return result;
+}
+
+// Увеличава сива снимка, без да размива буквите. QImage::scaled смята всяка
+// точка от двете най-близки и ръбовете стават меки: дребните букви се сливат и
+// грешките са с около 10% повече (измерено, вж. docs/ocr.md).
+QImage enlarged(const QImage &gray, const QSize &size)
+{
+    const QList<Near4> columns = near4(gray.width(), size.width()), rows = near4(gray.height(), size.height());
+    // Първо само по ширина, после по височина: 4 + 4 умножения вместо 16.
+    std::vector<float> wide(size_t(size.width()) * size_t(gray.height()));
+    for (int y = 0; y < gray.height(); ++y) {
+        const uchar *from = gray.constScanLine(y);
+        float *to = wide.data() + size_t(y) * size_t(size.width());
+        for (const Near4 &c : columns)
+            *to++ = from[c.index[0]] * c.weight[0] + from[c.index[1]] * c.weight[1] + from[c.index[2]] * c.weight[2]
+                    + from[c.index[3]] * c.weight[3];
+    }
+    QImage result(size, QImage::Format_Grayscale8);
+    for (int y = 0; y < size.height(); ++y) {
+        const Near4 &r = rows.at(y);
+        const float *from[4];
+        for (int k = 0; k < 4; ++k)
+            from[k] = wide.data() + size_t(r.index[k]) * size_t(size.width());
+        uchar *to = result.scanLine(y);
+        for (int x = 0; x < size.width(); ++x) {
+            const float value = from[0][x] * r.weight[0] + from[1][x] * r.weight[1] + from[2][x] * r.weight[2] + from[3][x] * r.weight[3];
+            to[x] = uchar(std::clamp(value + 0.5f, 0.0f, 255.0f));
+        }
+    }
+    return result;
+}
+
 // Подготвя страницата за Tesseract и връща в какъв мащаб е записана.
 // Tesseract под Windows не разбира пътища с кирилица (напр. потребител
 // "Иван" -> C:\Users\Иван\...). Затова работим в отделна временна папка, а
 // на Tesseract подаваме само името на файла, а не пълния път.
-double writePage(const QImage &page, const QString &path, QString *errorMessage)
+double writePage(const QImage &page, const QString &path, Ocr::Layout layout, QString *errorMessage)
 {
-    // Дребните снимки (уеб камера) се увеличават - така грешките намаляват
-    // (измерено), а огромните (телефон) се смаляват, за да не се чака.
-    const int longEdge = std::max(page.width(), page.height());
-    const double scale = longEdge < 1600 ? 1.5 : longEdge > 3000 ? 3000.0 / longEdge : 1.0;
-    QImage prepared = page;
-    if (scale != 1.0)
-        prepared = page.scaled(qRound(page.width() * scale), qRound(page.height() * scale), Qt::IgnoreAspectRatio,
-                               Qt::SmoothTransformation);
+    // Дребните снимки (уеб камера) се увеличават, докато буквите станат високи
+    // колкото при скенер - така грешките намаляват (измерено, вж. docs/ocr.md).
+    // Гледа се височината: широкият кадър не прави буквите по-едри. Огромните
+    // снимки (телефон) се смаляват, за да не се чака.
+    const double largest = 3000.0 / std::max({page.width(), page.height(), 1});
+    double scale = largest < 1 ? largest
+                   : page.height() < 1600 ? std::min({3.0, 2160.0 / std::max(1, page.height()), largest})
+                                          : 1.0;
+    // Няколко реда един под друг: височината не казва колко са едри буквите.
+    // Увеличават се най-много, докато листът стане голям колкото една страница.
+    if (layout == Ocr::Layout::Lines) {
+        const double byHeight = 6000.0 / std::max(1, page.height());
+        scale = std::min({4.0, 3000.0 / std::max(1, page.width()), std::max(1.0, byHeight), 5 * byHeight}); // над 32 767 точки Tesseract отказва
+    }
+    QImage prepared = page.convertToFormat(QImage::Format_Grayscale8);
+    const QSize size(qRound(page.width() * scale), qRound(page.height() * scale));
+    if (scale > 1)
+        prepared = enlarged(prepared, size);
+    else if (scale < 1)
+        prepared = prepared.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_Grayscale8);
     // PGM = сивата снимка без компресия: пише се и се чете мигновено.
-    if (page.isNull() || !prepared.convertToFormat(QImage::Format_Grayscale8).save(path, "PGM")) {
+    if (page.isNull() || !prepared.save(path, "PGM")) {
         setError(errorMessage, QStringLiteral("Снимката не може да бъде подготвена за разпознаване."));
         return 0;
     }
@@ -312,14 +385,76 @@ CoverGuess Ocr::guessFromCover(const QList<OcrLine> &lines)
     return guess;
 }
 
+void Ocr::fitToInk(QList<OcrWord> *words, const QImage &page)
+{
+    // Началото на рамката винаги е точно. Затова думата свършва най-късно там,
+    // където започва следващата.
+    for (qsizetype i = 0; i + 1 < words->size(); ++i) {
+        OcrWord &word = (*words)[i];
+        const OcrWord &next = words->at(i + 1);
+        if (next.line == word.line && next.box.left() > word.box.left())
+            word.box.setRight(std::min(word.box.right(), next.box.left() - 1));
+    }
+
+    const QImage gray = page.convertToFormat(QImage::Format_Grayscale8);
+    for (OcrWord &word : *words) {
+        const QRect box = word.box & gray.rect();
+        if (box.width() < 2 || box.height() < 8)
+            continue;
+        QList<int> points; // яркостта на всички точки в рамката
+        QList<int> darkest(box.height(), 255), darkestDown(box.width(), 255); // най-тъмната на всеки ред и колона
+        qint64 least = std::numeric_limits<qint64>::max();
+        int middle = 0; // редът с най-много мастило - той със сигурност е от думата
+        for (int y = 0; y < box.height(); ++y) {
+            const uchar *row = gray.constScanLine(box.top() + y);
+            qint64 sum = 0;
+            for (int x = box.left(); x <= box.right(); ++x) {
+                const int point = row[x];
+                points << point;
+                darkest[y] = std::min(darkest.at(y), point);
+                darkestDown[x - box.left()] = std::min(darkestDown.at(x - box.left()), point);
+                sum += point;
+            }
+            if (sum < least) {
+                least = sum;
+                middle = y;
+            }
+        }
+        const auto share = [&points](double part) { // стойността, под която е тази част от точките
+            const auto at = points.begin() + qsizetype(double(points.size() - 1) * part);
+            std::nth_element(points.begin(), at, points.end());
+            return *at;
+        };
+        const int ink = share(0.05), paper = share(0.75), limit = paper - (paper - ink) * 3 / 10;
+        if (ink == paper)
+            continue; // вътре няма нищо
+        // Нагоре и надолу, докато има мастило. Малка дупка се прескача (чертата
+        // над "й"), а опашките на съседния ред са по-далеч и остават отвън.
+        const int gap = box.height() / 8 + 1;
+        int top = middle, bottom = middle;
+        for (int y = middle - 1; y >= 0 && top - y <= gap; --y) {
+            if (darkest.at(y) < limit)
+                top = y;
+        }
+        for (int y = middle + 1; y < box.height() && y - bottom <= gap; ++y) {
+            if (darkest.at(y) < limit)
+                bottom = y;
+        }
+        int end = box.width() - 1; // и празното след последната буква
+        while (end > 0 && darkestDown.at(end) >= limit)
+            --end;
+        word.box = QRect(box.left(), box.top() + top, end + 1, bottom - top + 1);
+    }
+}
+
 std::optional<QList<OcrWord>> Ocr::readWords(const QImage &page, Light light, QString *errorMessage,
-                                             const std::atomic_bool *stop)
+                                             const std::atomic_bool *stop, Layout layout)
 {
     const QString exe = requireTesseract(errorMessage);
     if (exe.isEmpty())
         return std::nullopt;
     QTemporaryDir work;
-    const double scale = writePage(page, work.filePath(QStringLiteral("page.pgm")), errorMessage);
+    const double scale = writePage(page, work.filePath(QStringLiteral("page.pgm")), layout, errorMessage);
     if (scale == 0)
         return std::nullopt;
 
@@ -329,6 +464,8 @@ std::optional<QList<OcrWord>> Ocr::readWords(const QImage &page, Light light, QS
         QStringList arguments{QStringLiteral("page.pgm"), language, QStringLiteral("-l"), language};
         if (light == Light::Uneven)
             arguments << QStringLiteral("-c") << QStringLiteral("thresholding_method=2");
+        if (layout == Layout::Lines)
+            arguments << QStringLiteral("--psm") << QStringLiteral("6");
         commands << (arguments << QStringLiteral("tsv"));
     }
     if (!runAll(exe, commands, work.path(), 120000, stop, errorMessage))
@@ -342,6 +479,7 @@ std::optional<QList<OcrWord>> Ocr::readWords(const QImage &page, Light light, QS
     for (OcrWord &word : words)
         word.box = QRect(qRound(word.box.x() / scale), qRound(word.box.y() / scale), qRound(word.box.width() / scale),
                          qRound(word.box.height() / scale));
+    fitToInk(&words, page);
     return words;
 }
 
@@ -349,7 +487,7 @@ int Ocr::rotationToUpright(const QImage &page, const std::atomic_bool *stop)
 {
     const QString exe = requireTesseract(nullptr);
     QTemporaryDir work;
-    if (exe.isEmpty() || writePage(page, work.filePath(QStringLiteral("page.pgm")), nullptr) == 0)
+    if (exe.isEmpty() || writePage(page, work.filePath(QStringLiteral("page.pgm")), Layout::Page, nullptr) == 0)
         return 0;
     // --psm 0 = само посоката и азбуката, без четене. Резултатът е в page.osd.
     if (!runAll(exe, {{QStringLiteral("page.pgm"), QStringLiteral("page"), QStringLiteral("--psm"), QStringLiteral("0"),

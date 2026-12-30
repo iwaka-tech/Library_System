@@ -25,6 +25,7 @@ private slots:
     void loneLettersThatAreNotWords();
     void settlesCapitalOrSmall();
     void widensBrokenPlace();
+    void boxesFitTheLetters();
     void parseTsvSkipsUncertainWords();
     void guessTitleAuthorIsbnYear();
     void guessTitleOnTwoLines();
@@ -32,6 +33,8 @@ private slots:
     void guessEmpty();
     void realRecognition_data();
     void realRecognition();
+    void readsListOfPlaces_data();
+    void readsListOfPlaces();
     void dictionaryIsSavedForNextTime();
     void stopsWhenAsked();
     void prefersTesseractNextToTheProgram();
@@ -172,6 +175,42 @@ void TestOcr::widensBrokenPlace()
     QCOMPARE(read[1].box, narrow);
 }
 
+void TestOcr::boxesFitTheLetters()
+{
+    QImage page(600, 200, QImage::Format_Grayscale8);
+    page.fill(230);
+    QPainter painter(&page);
+    const auto draw = [&painter](const QRect &place) { // "букви": черта през всеки 8 точки
+        for (int x = place.left(); x <= place.right(); x += 8)
+            painter.fillRect(x, place.top(), 4, place.height(), QColor(40, 40, 40));
+    };
+    const QRect first(50, 60, 100, 14), second(170, 60, 84, 14), third(270, 60, 60, 20);
+    draw(first);
+    draw(QRect(60, 40, 12, 4)); // опашка на буква от горния ред
+    draw(second);
+    draw(QRect(178, 55, 12, 3)); // чертата над "й" - тя е част от думата
+    draw(third);
+    painter.end();
+
+    QList<OcrWord> words;
+    const auto add = [&words](const QRect &box, int line) {
+        OcrWord w;
+        w.box = box;
+        w.line = line;
+        words << w;
+    };
+    const QRect empty(400, 120, 50, 30);
+    add(QRect(50, 38, 280, 40), 0); // висока колкото реда и дълга до края му
+    add(QRect(168, 50, 95, 30), 0);
+    add(third, 0); // точната рамка не се пипа
+    add(empty, 1); // и тази, в която няма нищо
+    Ocr::fitToInk(&words, page);
+    QCOMPARE(words[0].box, first);
+    QCOMPARE(words[1].box, QRect(168, 55, 86, 19));
+    QCOMPARE(words[2].box, third);
+    QCOMPARE(words[3].box, empty);
+}
+
 void TestOcr::parseTsvGroupsWordsIntoLines()
 {
     const QString tsv = QStringLiteral("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n")
@@ -279,6 +318,41 @@ void TestOcr::realRecognition()
     QCOMPARE(g.title, title);
     QCOMPARE(g.author, QStringLiteral("Иван Вазов"));
     QCOMPARE(g.isbn, QStringLiteral("9780306406157"));
+}
+
+void TestOcr::readsListOfPlaces_data()
+{
+    QTest::addColumn<int>("letters"); // големина на шрифта
+    QTest::addColumn<int>("pitch");   // от ред до ред
+    QTest::newRow("дребен шрифт") << 18 << 50;
+    QTest::newRow("лист, по-висок от допустимото") << 60 << 8000; // Tesseract приема най-много 32 767 точки
+}
+
+// Подминатите места, наредени едно под друго: числа и отделни думи.
+void TestOcr::readsListOfPlaces()
+{
+    if (Ocr::findTesseract().isEmpty())
+        QSKIP("Tesseract не е инсталиран на този компютър");
+    QFETCH(int, letters);
+    QFETCH(int, pitch);
+    const QStringList texts{QStringLiteral("5"), QStringLiteral("2600"), QStringLiteral("Важно!"), QStringLiteral("Лекарство"), QStringLiteral("17")};
+    QImage list(letters * 8, int(texts.size()) * pitch, QImage::Format_Grayscale8);
+    list.fill(Qt::white);
+    QPainter p(&list);
+    QFont font(QStringLiteral("Times New Roman"));
+    font.setPixelSize(letters);
+    p.setFont(font);
+    for (int i = 0; i < texts.size(); ++i)
+        p.drawText(QRect(letters, i * pitch, list.width(), pitch), Qt::AlignVCenter, texts[i]);
+    p.end();
+    QString error;
+    const auto words = Ocr::readWords(list, Ocr::Light::Even, &error, nullptr, Ocr::Layout::Lines);
+    QVERIFY2(words, qPrintable(error));
+    QCOMPARE(words->size(), texts.size());
+    for (int i = 0; i < texts.size(); ++i) {
+        QCOMPARE(words->at(i).text, texts[i]);
+        QVERIFY(QRect(0, i * pitch, list.width(), pitch).contains(words->at(i).box)); // в точките на листа, а не на увеличения
+    }
 }
 
 void TestOcr::dictionaryIsSavedForNextTime()

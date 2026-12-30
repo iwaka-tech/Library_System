@@ -17,11 +17,13 @@ class TestNeuralReader : public QObject
 
 private slots:
     void joinsLettersIntoWords();
+    void splitsWhereSomethingIsJumpedOver();
     void knowsTheLeastCertainLetter();
     void cutsTheLineIntoPieces();
     void scalesThePieceForTheNetwork();
     void explainsWhatIsMissing();
     void readsRenderedText();
+    void readsInTheOrderOfThePage();
     void refusesLettersFromAnotherModel();
     void stopsWhenThePageIsRemoved();
 
@@ -79,6 +81,21 @@ void TestNeuralReader::joinsLettersIntoWords()
 
 // Думата е толкова сигурна, колкото най-несигурната ѝ буква, а повтаряната
 // буква - колкото в най-ясната си стъпка.
+// От "на 36,9 сърца" мрежата вижда само двете думи: върху числото има петно. Ако
+// ги слее в една, няма да личи, че е изпуснала нещо.
+void TestNeuralReader::splitsWhereSomethingIsJumpedOver()
+{
+    const QString wide = QStringLiteral("_н____а_"), blot = QStringLiteral("_на______с_ъ_"); // стъпката е 8 точки, а редът е висок 30
+    const QList<OcrWord> one = NeuralReader::decode(outputFor(wide), kLetters, piece(int(wide.size()) * 8));
+    QCOMPARE(one.size(), 1);
+    QCOMPARE(one[0].text, QStringLiteral("на"));
+    const QList<OcrWord> two = NeuralReader::decode(outputFor(blot), kLetters, piece(int(blot.size()) * 8));
+    QCOMPARE(two.size(), 2);
+    QCOMPARE(two[0].text, QStringLiteral("на"));
+    QCOMPARE(two[1].text, QStringLiteral("съ"));
+    QVERIFY(two[1].box.left() - two[0].box.right() > 30); // петното не е в никоя от двете
+}
+
 void TestNeuralReader::knowsTheLeastCertainLetter()
 {
     const auto confidence = [](const QString &steps, const QList<float> &chances) {
@@ -200,6 +217,26 @@ void TestNeuralReader::readsRenderedText()
         QVERIFY(page.rect().contains(word.box));
     }
     QCOMPARE(texts, lines);
+}
+
+// Подминатите места са вмъкнати в текста с нови номера на редове и са без
+// текст. Мрежата ги чете там, където са, а не накрая.
+void TestNeuralReader::readsInTheOrderOfThePage()
+{
+    QString error;
+    const NeuralReader *reader = NeuralReader::shared(&error);
+    if (!reader)
+        QSKIP("На този компютър няма ONNX Runtime.");
+    QList<OcrWord> words;
+    const QImage page = pageWith({QStringLiteral("Първи"), QStringLiteral("втори"), QStringLiteral("трети")}, &words);
+    words[1].line = 7;
+    words[1].text.clear();
+    const auto read = reader->read(page, words, &error);
+    QVERIFY2(read, qPrintable(error));
+    QCOMPARE(read->size(), 3);
+    QCOMPARE(read->at(1).text, QStringLiteral("втори"));
+    QCOMPARE(read->at(1).line, 7);
+    QCOMPARE(read->at(2).text, QStringLiteral("трети"));
 }
 
 void TestNeuralReader::refusesLettersFromAnotherModel()
