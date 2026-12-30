@@ -1,8 +1,11 @@
 #include "backup.h"
 #include "backupdialog.h"
+#include "bulgarian.h"
 #include "database.h"
+#include "datafolder.h"
 #include "filestore.h"
 #include "mainwindow.h"
+#include "singlerun.h"
 
 #include <QApplication>
 #include <QMessageBox>
@@ -11,8 +14,17 @@ int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
 
-    // Името определя папката за данни (вж. Database::defaultFilePath).
+    // Името определя папката за данни (вж. DataFolder).
     QApplication::setApplicationName(QStringLiteral("LibrarySystem"));
+    useBulgarianQt();
+
+    const SingleRun run(DataFolder::file(QStringLiteral("librarians.lock")));
+    if (!run.isFirst()) {
+        if (!run.showRunning())
+            QMessageBox::information(nullptr, QStringLiteral("Библиотека"),
+                                     QStringLiteral("Програмата вече е пусната на този компютър."));
+        return 0;
+    }
 
     // Архивът е ПРЕДИ отварянето: Database::open може да обнови таблиците до
     // нова версия и искаме копие и отпреди това.

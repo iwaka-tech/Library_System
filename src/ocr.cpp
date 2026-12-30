@@ -1,7 +1,9 @@
 #include "ocr.h"
 
+#include "datafolder.h"
 #include "isbn.h"
 
+#include <QCoreApplication>
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
@@ -200,14 +202,20 @@ bool looksLikeName(const QString &text)
 
 QString Ocr::findTesseract()
 {
-    const QString ini = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-                            .filePath(QStringLiteral("settings.ini"));
-    const QString configured = QSettings(ini, QSettings::IniFormat).value(QStringLiteral("ocr/tesseract")).toString();
-    if (!configured.isEmpty() && QFileInfo(configured).isExecutable())
-        return configured;
-    const QString standard = QStringLiteral("C:/Program Files/Tesseract-OCR/tesseract.exe");
-    if (QFileInfo(standard).isExecutable())
-        return standard;
+    return findTesseract(QCoreApplication::applicationDirPath());
+}
+
+QString Ocr::findTesseract(const QString &programFolder)
+{
+    const QSettings settings(DataFolder::settingsFile(), QSettings::IniFormat);
+    const QStringList places{settings.value(QStringLiteral("ocr/tesseract")).toString(),
+                             // В готовата папка Tesseract върви с програмата.
+                             QDir(programFolder).filePath(QStringLiteral("tesseract/tesseract.exe")),
+                             QStringLiteral("C:/Program Files/Tesseract-OCR/tesseract.exe")};
+    for (const QString &place : places) {
+        if (!place.isEmpty() && QFileInfo(place).isExecutable())
+            return place;
+    }
     return QStandardPaths::findExecutable(QStringLiteral("tesseract"));
 }
 

@@ -1,12 +1,13 @@
 #include "filestore.h"
 
+#include "datafolder.h"
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QStandardPaths>
 
 namespace {
 void setError(QString *errorMessage, const QString &text)
@@ -23,7 +24,7 @@ FileStore::FileStore(QString rootDir)
 
 QString FileStore::defaultRoot()
 {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("files"));
+    return DataFolder::file(QStringLiteral("files"));
 }
 
 QString FileStore::sha256Of(const QString &filePath, QString *errorMessage)

@@ -1,9 +1,10 @@
 #include "tutorials.h"
 
+#include "datafolder.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QStandardPaths>
 
 QList<Tutorial> Tutorials::all()
 {
@@ -42,16 +43,14 @@ QStringList Tutorials::extensions()
 
 QString Tutorials::userFolder()
 {
-    const QString path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-                             .filePath(QStringLiteral("tutorials"));
+    const QString path = DataFolder::file(QStringLiteral("tutorials"));
     QDir().mkpath(path);
     return path;
 }
 
 QStringList Tutorials::searchFolders()
 {
-    QStringList folders{QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-                            .filePath(QStringLiteral("tutorials"))};
+    QStringList folders{DataFolder::file(QStringLiteral("tutorials"))};
     if (QCoreApplication::instance())
         folders << QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("tutorials"));
     return folders;

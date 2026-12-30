@@ -1,6 +1,7 @@
 #include "backup.h"
 
 #include "database.h"
+#include "datafolder.h"
 #include "filestore.h"
 #include "sqlutil.h"
 
@@ -11,7 +12,6 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUuid>
 
@@ -309,7 +309,7 @@ Backup::Backup(QString folder, QString filesRoot)
 
 QString Backup::defaultFolder()
 {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("backups"));
+    return DataFolder::file(QStringLiteral("backups"));
 }
 
 bool Backup::createAutomatic(const QString &databasePath, QString *errorMessage, const QDateTime &now) const

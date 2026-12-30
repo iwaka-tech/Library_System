@@ -1,5 +1,7 @@
 #include "googlesignin.h"
 
+#include "datafolder.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -11,7 +13,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
-#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTimer>
@@ -33,8 +34,7 @@ void setError(QString *errorMessage, const QString &text)
 
 QString GoogleOAuthConfig::defaultFilePath()
 {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-        .filePath(QStringLiteral("google_oauth.json"));
+    return DataFolder::file(QStringLiteral("google_oauth.json"));
 }
 
 std::optional<GoogleOAuthConfig> GoogleOAuthConfig::load(const QString &path, QString *errorMessage)

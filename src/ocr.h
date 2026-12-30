@@ -35,9 +35,11 @@ struct CoverGuess
 
 namespace Ocr {
 
-// Пътят до tesseract.exe: от settings.ini ([ocr] tesseract=...), от
-// стандартната папка за инсталиране или от PATH. Празен - ако го няма.
+// Пътят до tesseract.exe: от settings.ini ([ocr] tesseract=...), до самата
+// програма (в готовата папка), от стандартната папка за инсталиране или от
+// PATH. Празен - ако го няма.
 QString findTesseract();
+QString findTesseract(const QString &programFolder);
 
 // Как Tesseract да отдели буквите от хартията.
 enum class Light {

@@ -1,5 +1,6 @@
 #include "backupdialog.h"
 
+#include "datafolder.h"
 #include "tutorialdialog.h"
 
 #include <QCheckBox>
@@ -15,7 +16,6 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QTableWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -25,15 +25,9 @@ namespace {
 const QString kDateTime = QStringLiteral("dd.MM.yyyy HH:mm");
 const QString kLastFolder = QStringLiteral("backup/last_folder");
 
-// Същият settings.ini, в който са и другите настройки на програмата.
-QString settingsPath()
-{
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("settings.ini"));
-}
-
 QString lastFolder()
 {
-    return QSettings(settingsPath(), QSettings::IniFormat).value(kLastFolder).toString();
+    return QSettings(DataFolder::settingsFile(), QSettings::IniFormat).value(kLastFolder).toString();
 }
 
 // "1 книга", "3 книги"
@@ -198,7 +192,7 @@ void BackupDialog::createManual()
         QMessageBox::warning(this, windowTitle(), error);
         return;
     }
-    QSettings(settingsPath(), QSettings::IniFormat).setValue(kLastFolder, folder);
+    QSettings(DataFolder::settingsFile(), QSettings::IniFormat).setValue(kLastFolder, folder);
     QString text = QStringLiteral("Архивът е готов:\n%1").arg(QDir::toNativeSeparators(result->path));
     if (m_includeFiles->isChecked())
         text += QStringLiteral("\n\nНови файлове на книги: %1.").arg(result->filesCopied);

@@ -25,6 +25,12 @@ qt_standard_project_setup()
 # прозорци.
 # ---------------------------------------------------------------------
 qt_add_library(librarycore STATIC
+    src/datafolder.h
+    src/datafolder.cpp
+    src/singlerun.h
+    src/singlerun.cpp
+    src/bulgarian.h
+    src/bulgarian.cpp
     src/database.h
     src/database.cpp
     src/isbn.h
@@ -204,6 +210,7 @@ function(add_library_test name)
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_QPA_PLATFORM=set:offscreen")
 endfunction()
 
+add_library_test(tst_datafolder)
 add_library_test(tst_database)
 add_library_test(tst_isbn)
 add_library_test(tst_materialrepository)

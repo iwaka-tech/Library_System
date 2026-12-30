@@ -1,8 +1,9 @@
 #include "visionsettings.h"
 
+#include "datafolder.h"
+
 #include <QDir>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QTimeZone>
 
 #include <algorithm>
@@ -59,7 +60,7 @@ bool VisionSettings::isOffered(const QString &path)
 
 QString VisionSettings::defaultFilePath()
 {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("settings.ini"));
+    return DataFolder::settingsFile();
 }
 
 QUrl VisionSettings::defaultEndpoint()

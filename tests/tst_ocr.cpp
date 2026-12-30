@@ -34,6 +34,7 @@ private slots:
     void realRecognition();
     void dictionaryIsSavedForNextTime();
     void stopsWhenAsked();
+    void prefersTesseractNextToTheProgram();
     void realSearchablePdf();
 
 private:
@@ -297,6 +298,20 @@ void TestOcr::dictionaryIsSavedForNextTime()
     QVERIFY(Ocr::isKnownWord(QStringLiteral("„Библиотека“,")));
     QVERIFY(Ocr::isKnownWord(QStringLiteral("library")));
     QVERIFY(!Ocr::isKnownWord(QStringLiteral("билбиотека")));
+}
+
+// В готовата папка Tesseract е до програмата. Ползва се той, дори на
+// компютъра да има и друг: само за него е сигурно, че е с български език.
+void TestOcr::prefersTesseractNextToTheProgram()
+{
+    const QDir program(m_dir.path());
+    const QString own = program.filePath(QStringLiteral("tesseract/tesseract.exe"));
+    QVERIFY(Ocr::findTesseract(program.path()) != own); // още го няма
+    QVERIFY(program.mkpath(QStringLiteral("tesseract")));
+    QFile file(own);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
+    QCOMPARE(Ocr::findTesseract(program.path()), own);
 }
 
 // Библиотекарят е махнал страницата, докато се чете: Tesseract се спира.

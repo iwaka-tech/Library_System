@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include "backupdialog.h"
+#include "datafolder.h"
 #include "editionstab.h"
 #include "filestore.h"
 #include "loanstab.h"
@@ -15,7 +16,6 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QSettings>
-#include <QStandardPaths>
 #include <QSqlDatabase>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -82,10 +82,7 @@ void MainWindow::showBackups()
 
 bool MainWindow::loansFeatureEnabled()
 {
-    // %APPDATA%/LibrarySystem/settings.ini - до базата данни.
-    const QString path = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-                             .filePath(QStringLiteral("settings.ini"));
-    return QSettings(path, QSettings::IniFormat).value(QStringLiteral("features/loans"), false).toBool();
+    return QSettings(DataFolder::settingsFile(), QSettings::IniFormat).value(QStringLiteral("features/loans"), false).toBool();
 }
 
 void MainWindow::onTabChanged(int index)

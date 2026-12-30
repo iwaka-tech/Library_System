@@ -1,12 +1,13 @@
 #include "database.h"
 
+#include "datafolder.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QStandardPaths>
 
 namespace {
 
@@ -24,10 +25,7 @@ void setError(QString *errorMessage, const QString &text)
 
 QString Database::defaultFilePath()
 {
-    // AppDataLocation зависи от QCoreApplication::applicationName(),
-    // което се задава в main.cpp.
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    return QDir(dir).filePath(QStringLiteral("library.db"));
+    return DataFolder::file(QStringLiteral("library.db"));
 }
 
 bool Database::open(const QString &filePath, QString *errorMessage)
