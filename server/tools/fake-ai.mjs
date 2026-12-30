@@ -10,6 +10,8 @@
 //   „лимит“   - въпросите за деня свършват (до рестарт);
 //   „зает“    - избраният модел е зает;
 //   „изтекъл“ - ключът вече не важи.
+// На „Резюме“ отговаря с измислено резюме, а за книга с „непозната“ в
+// заглавието - с НЯМА.
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 
@@ -69,12 +71,20 @@ createServer(async (req, res) => {
   used++
 
   const model = MODELS[Math.floor(Math.random() * MODELS.length)]
+  const book = /^Книга: „(.+?)“/.exec(asked)?.[1]
+  const summary = asked.includes('Напиши резюмето') &&
+    (book.includes('непозната')
+      ? 'НЯМА'
+      : `„${book}“ въвежда в темата стъпка по стъпка: основните понятия, как са свързани и къде се срещат на практика. ` +
+        'Всяка глава завършва с примери и въпроси за самопроверка. Подходяща е за студенти в първите курсове. ' +
+        `(Пробен текст без истински ИИ; материалът беше ${asked.length} знака.)`)
   const passage = /<passage>\n([^]*?)\n<\/passage>/.exec(messages.map((m) => m.content).join('\n'))?.[1]
   const answer =
+    summary ||
     `Това е пробен отговор (без истински ИИ). ` +
-    (passage ? `Откъсът започва с: „${passage.slice(0, 60)}“. ` : 'Въпросът е за цялата страница. ') +
-    `Съобщения в разговора: ${messages.length}.\n\n- първа точка\n- втора точка` +
-    (asked.includes('дълъг') ? '\n\nОще малко текст, за да не се събира отговорът в панела.'.repeat(12) : '')
+      (passage ? `Откъсът започва с: „${passage.slice(0, 60)}“. ` : 'Въпросът е за цялата страница. ') +
+      `Съобщения в разговора: ${messages.length}.\n\n- първа точка\n- втора точка` +
+      (asked.includes('дълъг') ? '\n\nОще малко текст, за да не се събира отговорът в панела.'.repeat(12) : '')
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   const send = (data) => res.write(`data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`)
   let gone = false

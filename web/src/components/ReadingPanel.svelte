@@ -10,12 +10,14 @@
   import { claimAudio, pauseAudio, playBlob, setSpeed } from '../lib/player'
   import { loadVoice, synthesize, type VoiceLang } from '../lib/speech'
   import { loadTranslator, translate } from '../lib/translator'
+  import LetterSize from './LetterSize.svelte'
 
   let {
     page,
     pageCount,
     getText,
     playOnOpen,
+    onResize,
     onGoTo,
     onListening,
     onClose,
@@ -24,6 +26,7 @@
     pageCount: number
     getText: (page: number) => Promise<string[]> // абзаците на страницата
     playOnOpen: boolean
+    onResize: (steps: 1 | -1) => void
     onGoTo: (page: number) => void
     onListening: () => void // вика се, докато гласът говори
     onClose: () => void
@@ -42,7 +45,7 @@
   const translations = new Map<string, Promise<string>>() // английски абзац -> превод
   let textRun = 0 // отговор за вече сменена страница се пренебрегва
 
-  const progress = (what: string) => downloadStatus(what, (s) => (status = s))
+  const progress = (what: string, run: number) => downloadStatus(what, (s) => { if (run === textRun) status = s })
 
   function translated(paragraph: string): Promise<string> {
     let result = translations.get(paragraph)
@@ -57,7 +60,7 @@
   async function loadText() {
     const run = ++textRun
     loading = true
-    error = ''
+    error = status = ''
     original = []
     shown = []
     try {
@@ -70,7 +73,7 @@
         return
       }
       status = 'Зареждане на преводача…'
-      await loadTranslator(progress('Сваляне на преводача'))
+      await loadTranslator(progress('Сваляне на преводача', run))
       if (run !== textRun) return
       status = ''
       for (const paragraph of paragraphs) {
@@ -131,7 +134,7 @@
     claimAudio(stop)
     try {
       status = 'Зареждане на гласа…'
-      await loadVoice(voiceLang, progress('Сваляне на гласа'))
+      await loadVoice(voiceLang, progress('Сваляне на гласа', textRun))
       if (run !== playRun) return
       status = ''
       for (let i = from; ; i++) {
@@ -210,7 +213,8 @@
 
 <aside class="side" aria-label="Текст, превод и слушане">
   <div class="side-head">
-    <strong>Страница {page}</strong>
+    <LetterSize {onResize} />
+    <span class="grow"></span>
     {#if !bulgarianBook}
       <select value={lang} onchange={(e) => changeLang(e.currentTarget.value)} aria-label="Език на текста">
         <option value="bg">Превод на български</option>

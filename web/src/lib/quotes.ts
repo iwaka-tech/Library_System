@@ -32,15 +32,28 @@ export function normalize(text: string): { text: string; map: number[] } {
   return { text: out, map }
 }
 
+// Къде почва абзац в показания текст (index) и колко букви от страницата има
+// преди него (at). В подредения наново текст (pageFlow.ts) двете се
+// разминават: колонтитулите ги няма, а таблиците са картинки.
+export interface Place {
+  index: number
+  at: number
+}
+
 // Къде е цитатът в текста на страницата: [от, до). Ако се среща няколко
 // пъти, взима се най-близкият до запомненото място.
-export function findQuote(pageText: string, quote: string, start: number): [number, number] | null {
+export function findQuote(pageText: string, quote: string, start: number, places: Place[] = []): [number, number] | null {
   const page = normalize(pageText)
   const wanted = normalize(quote).text
   if (!wanted) return null
+  // Колко букви от страницата има преди n-тата показана.
+  const before = (n: number) => {
+    const place = places.findLast((p) => p.index <= page.map[n])
+    return place ? place.at + n - page.map.findIndex((i) => i >= place.index) : n
+  }
   let best = -1
   for (let at = page.text.indexOf(wanted); at >= 0; at = page.text.indexOf(wanted, at + 1))
-    if (best < 0 || Math.abs(at - start) < Math.abs(best - start)) best = at
+    if (best < 0 || Math.abs(before(at) - start) < Math.abs(before(best) - start)) best = at
   return best < 0 ? null : [page.map[best], page.map[best + wanted.length - 1] + 1]
 }
 

@@ -32,7 +32,20 @@ private:
     // "Статия" всички други видове биха показвали 0 и не могат да се добавят.
     QString filterString(const SearchQuery &query, const QString &without = {}) const;
     QUrl requestUrl(const SearchQuery &query, const QString &apiKey, const QString &groupBy = {}) const;
-    std::optional<QJsonArray> facet(const SearchQuery &query, const QString &apiKey, const QString &groupBy) const;
+
+    // Един брояч: startFacet изпраща заявката, finishFacet чака отговора.
+    // Между двете тръгват и другите заявки - така всички вървят заедно.
+    struct Facet
+    {
+        QString name;    // "type" или "field"
+        QString groupBy; // как се казва това поле в OpenAlex
+        QString cacheKey;
+        std::optional<QJsonArray> counts; // има го още в началото, ако е в кеша
+        HttpFetcher::Pending request;
+    };
+    Facet startFacet(const SearchQuery &query, const QString &apiKey, const QString &name,
+                     const QString &groupBy) const;
+    void finishFacet(Facet &facet) const;
 
     const HttpFetcher &m_fetcher;
     const SearchKeysFile &m_keys;

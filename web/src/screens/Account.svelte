@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '../lib/api'
+  import { myBooks } from '../lib/myBooks.svelte'
   import { questions } from '../lib/questions.svelte'
   import { theme, type ThemeChoice } from '../lib/theme.svelte'
   import type { Me } from '../lib/types'
@@ -16,13 +17,14 @@
   ]
 
   async function logout() {
-    // Сървърът не знае, че анонимните въпроси са негови: ключовете им са само
-    // в този браузър, а при изход се изтриват (компютърът може да е общ).
-    if (
-      questions.list.some((q) => q.anonymous) &&
-      !confirm('Имате анонимни въпроси към библиотеката. След изход вече няма да виждате отговорите им. Излизате ли?')
-    )
-      return
+    // Компютърът може да е общ, затова при изход от браузъра се изтрива всичко:
+    // и изтеглените книги, и ключовете на анонимните въпроси (сървърът не знае,
+    // че са негови, и не може да ги върне).
+    const lost = [
+      myBooks.list.length && 'Изтеглените книги ще се махнат от това устройство.',
+      questions.list.some((q) => q.anonymous) && 'Вече няма да виждате отговорите на анонимните си въпроси.',
+    ].filter(Boolean)
+    if (lost.length && !confirm(`${lost.join('\n')}\nИзлизате ли?`)) return
     await api.post('/auth/logout').catch(() => {})
     onLogout()
   }

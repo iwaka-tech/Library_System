@@ -81,11 +81,11 @@ class Ai {
   // 2) Студентът влиза в OpenRouter (с Google) и разрешава достъпа.
   // 3) Връща се с еднократен код; кодът + тайната се сменят за ключ. Който
   //    е видял само адреса с кода, няма тайната и не може да вземе ключа.
-  async startLogin() {
+  async startLogin(returnTo = location.hash) {
     const verifier = randomText()
     const state = randomText()
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
-    localStorage.setItem(LOGIN_KEY, JSON.stringify({ verifier, state, hash: location.hash, time: Date.now() }))
+    localStorage.setItem(LOGIN_KEY, JSON.stringify({ verifier, state, hash: returnTo, time: Date.now() }))
     const url = new URL(this.status!.loginUrl)
     url.search = new URLSearchParams({
       callback_url: `${location.origin}/`,

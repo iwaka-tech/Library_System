@@ -1,4 +1,6 @@
 // Всички заявки към сървъра минават оттук.
+import { connection, noConnection } from './connection.svelte'
+
 // Бисквитката за вход (HttpOnly) се праща автоматично от браузъра -
 // JavaScript изобщо не я вижда (защита при XSS).
 
@@ -22,8 +24,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
     })
+    connection.offline = false
   } catch {
-    throw new ApiError(0, 'Няма връзка със сървъра. Проверете интернета.', 'offline')
+    connection.offline = true
+    throw new ApiError(0, noConnection, 'offline')
   }
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {

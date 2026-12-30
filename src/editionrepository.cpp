@@ -1,6 +1,7 @@
 #include "editionrepository.h"
 
 #include "ebookmetadata.h"
+#include "editionsummary.h"
 #include "isbn.h"
 #include "sqlutil.h"
 
@@ -223,6 +224,7 @@ bool EditionRepository::update(const Edition &edition, QString *errorMessage) co
 {
     if (!validate(edition, errorMessage))
         return false;
+    const auto before = findById(edition.id);
     QSqlQuery q;
     q.prepare(QStringLiteral("UPDATE e_editions SET title = ?, author = ?, category_id = ?, year = ?, isbn = ?,"
                              " publisher = ?, language = ?, description = ? WHERE id = ?"));
@@ -236,6 +238,12 @@ bool EditionRepository::update(const Edition &edition, QString *errorMessage) co
         setError(errorMessage, QStringLiteral("Изданието вече не съществува."));
         return false;
     }
+    // Сменено заглавие, автор или ISBN: резюмето от ИИ може да е било за друга
+    // книга. Следващият студент, който го поиска, получава ново.
+    const auto after = findById(edition.id);
+    if (before && after
+        && (before->title != after->title || before->author != after->author || before->isbn != after->isbn))
+        return EditionSummaryRepository().remove(edition.id, errorMessage);
     return true;
 }
 

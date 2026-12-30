@@ -37,7 +37,7 @@ public:
 
     // Номерът на последната промяна по данните (вж. migrateData). База с
     // по-голям номер е създадена с по-нова версия на програмата.
-    static constexpr int DataVersion = 2;
+    static constexpr int DataVersion = 3;
 
     // Довежда базата в тази връзка до текущата версия: създава липсващите
     // таблици, добавя новите колони и прави еднократните промени по данните.
@@ -50,4 +50,5 @@ private:
     static bool addMissingColumns(const QSqlDatabase &db, QString *errorMessage);
     static bool migrateData(QSqlDatabase db, QString *errorMessage);
     static bool hasColumn(const QSqlDatabase &db, const QString &table, const QString &column);
+    static bool reusesInquiryNumbers(const QSqlDatabase &db);
 };

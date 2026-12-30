@@ -3,6 +3,7 @@
 #include <QMainWindow>
 
 class EditionsTab;
+class InquiriesTab;
 class LoansTab;
 class MaterialsTab;
 class ReadersTab;
@@ -32,6 +33,7 @@ private:
     QTabWidget *m_tabs = nullptr;
     EditionsTab *m_editionsTab = nullptr;
     StudentsTab *m_studentsTab = nullptr;
+    InquiriesTab *m_inquiriesTab = nullptr;
     StatisticsTab *m_statisticsTab = nullptr;
     MaterialsTab *m_materialsTab = nullptr;
     ReadersTab *m_readersTab = nullptr;

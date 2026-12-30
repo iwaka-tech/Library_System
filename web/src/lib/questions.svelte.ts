@@ -11,7 +11,7 @@ class Questions {
   identity = $state<Identity | null>(null) // null = още не е заредено
   unread = $derived(this.list.filter((q) => q.unread).length) // числото до „Питай“
 
-  // Черновата е тук, а не в екрана: студентът може да отиде до каталога и
+  // Черновата е тук, а не в екрана: студентът може да отиде до книгите и
   // да се върне. Не се пази на диска - компютърът може да е общ.
   text = $state('')
   anonymous = $state(false)

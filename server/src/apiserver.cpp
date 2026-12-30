@@ -2,24 +2,24 @@
 
 #include "accessrepository.h"
 #include "aiassistant.h"
+#include "booksummary.h"
 #include "apisessions.h"
 #include "bookmarks.h"
 #include "categoryrepository.h"
 #include "database.h"
 #include "databasesearch.h"
 #include "editionrepository.h"
+#include "editionsummary.h"
 #include "eresourcerepository.h"
 #include "googletokenverifier.h"
 #include "httpfetcher.h"
+#include "httpserver.h"
 #include "inquiries.h"
 #include "notes.h"
 #include "readingstats.h"
 #include "scholarsearch.h"
 #include "secretkey.h"
 #include "studentrepository.h"
-
-// cpp-httplib: https://github.com/yhirose/cpp-httplib (MIT лиценз)
-#include "httplib.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -32,7 +32,8 @@
 #include <QThread>
 #include <QUrl>
 
-#include <thread>
+#include <map>
+#include <mutex>
 
 namespace {
 
@@ -44,6 +45,7 @@ const char *kQuestionsCookieName = "lib_questions";
 constexpr int kQuestionsCookieDays = 365;
 constexpr int kMaxAnonymousQuestions = 30; // толкова ключа се побират в бисквитка (4 KB)
 constexpr int kMaxMessagesPerDay = 20;     // към библиотеката, от един студент
+constexpr int kMaxLibrarySummaries = 10;   // нови резюмета на ден за студент, с ключа на библиотеката
 
 // --- малки помощници за JSON и HTTP ---------------------------------------
 
@@ -94,9 +96,14 @@ QString cookieValue(const httplib::Request &req, const char *name)
     return {};
 }
 
-bool isLoopback(const httplib::Request &req)
+// Заявка от същия компютър, и то към неговия адрес. Името в Host се проверява,
+// защото чужд сайт може да насочи своето име към 127.0.0.1 („DNS rebinding“):
+// тогава заявката идва от браузъра на този компютър, но я праща сайтът.
+bool isLocalRequest(const httplib::Request &req)
 {
-    return req.remote_addr == "127.0.0.1" || req.remote_addr == "::1" || req.remote_addr == "::ffff:127.0.0.1";
+    const bool fromHere = req.remote_addr == "127.0.0.1" || req.remote_addr == "::1" || req.remote_addr == "::ffff:127.0.0.1";
+    const QString host = QUrl(QStringLiteral("http://") + fromStd(req.get_header_value("Host"))).host();
+    return fromHere && (host == QLatin1String("localhost") || host == QLatin1String("127.0.0.1") || host == QLatin1String("::1"));
 }
 
 QString mimeType(const QString &format)
@@ -128,6 +135,22 @@ QJsonObject editionJson(const Edition &e, const QString &categoryName)
         {QStringLiteral("size"), double(e.fileSize)},
         // Какво може да се отвори в четеца на уеб приложението.
         {QStringLiteral("readable"), e.format == QLatin1String("pdf")},
+        // Отпечатък на файла: номерът на изтрита книга може да се даде на
+        // друга, а по него приложението познава, че изтегленото копие е старо.
+        {QStringLiteral("file"), e.sha256.left(16)},
+    };
+}
+
+QJsonObject summaryJson(const EditionSummary &s, bool shared)
+{
+    QJsonArray sources;
+    for (const SummarySource &source : s.sources)
+        sources.append(QJsonObject{{QStringLiteral("name"), source.name}, {QStringLiteral("url"), source.url}});
+    return {
+        {QStringLiteral("text"), s.text},
+        {QStringLiteral("sources"), sources},
+        {QStringLiteral("model"), s.model},
+        {QStringLiteral("shared"), shared}, // false = вижда го само този студент
     };
 }
 
@@ -252,6 +275,34 @@ QJsonObject fieldJson(const StudentField &f)
 
 // --- вътрешността на сървъра ----------------------------------------------
 
+// Колко пъти днес - за всеки студент. Без заключване (mutex): ползва се само
+// от нишката на базата.
+class DailyCount
+{
+public:
+    int of(const QString &who)
+    {
+        startDay();
+        return m_counts.value(who);
+    }
+    void add(const QString &who)
+    {
+        startDay();
+        ++m_counts[who];
+    }
+
+private:
+    void startDay()
+    {
+        if (m_day == QDate::currentDate())
+            return;
+        m_day = QDate::currentDate();
+        m_counts.clear();
+    }
+    QDate m_day;
+    QHash<QString, int> m_counts;
+};
+
 struct ApiServer::Impl
 {
     explicit Impl(Options o)
@@ -261,6 +312,7 @@ struct ApiServer::Impl
         , scholar(fetcher, searchKeys, options.openAlexUrl, options.openAlexInstitution)
         , databases(fetcher, searchKeys, makeSources(options))
         , ai(fetcher, options.aiBaseUrl)
+        , bookSources(fetcher, searchKeys, options.bookSources)
     {
     }
 
@@ -276,8 +328,7 @@ struct ApiServer::Impl
     }
 
     Options options;
-    httplib::Server http;
-    std::thread listenThread;
+    HttpServer http;
     QThread worker;          // нишката на базата
     QObject *workerContext = nullptr;
     int port = 0;
@@ -287,6 +338,7 @@ struct ApiServer::Impl
     ScholarSearch scholar;
     DatabaseSearch databases;
     AiAssistant ai;
+    BookSources bookSources;
 
     void runInWorker(const std::function<void()> &f)
     {
@@ -313,7 +365,7 @@ struct ApiServer::Impl
 
     // Регистрира адрес. Обикновено всичко се изпълнява в нишката на базата.
     // inWorker = false: само проверката кой е влязъл е там, а самият
-    // обработчик върви в нишката на httplib - за адреси, които чакат външна
+    // обработчик върви в нишката на заявката - за адреси, които чакат външна
     // услуга (Google, OpenAlex) и не бива да задържат базата.
     void route(const char *method, const char *pattern, Access access, Handler handler, bool inWorker = true)
     {
@@ -453,17 +505,12 @@ struct ApiServer::Impl
     // Колко съобщения е пратил всеки днес. Само в паметта: ако броячът беше в
     // базата, по него би се познал и авторът на анонимните въпроси. Ползва се
     // само от нишката на базата, затова не му трябва заключване (mutex).
-    QHash<QString, int> writtenToday;
-    QDate writtenOn;
+    DailyCount writtenToday;
 
     // false = лимитът за деня е стигнат (отговорът с грешката е готов).
     bool mayWriteToday(const ApiUser &user, httplib::Response &res)
     {
-        if (writtenOn != QDate::currentDate()) {
-            writtenToday.clear();
-            writtenOn = QDate::currentDate();
-        }
-        if (writtenToday.value(user.email) < kMaxMessagesPerDay)
+        if (writtenToday.of(user.email) < kMaxMessagesPerDay)
             return true;
         sendError(res, 429, QStringLiteral("Стигнахте лимита от %1 съобщения за днес. Продължете утре.").arg(kMaxMessagesPerDay),
                   QStringLiteral("daily_limit"));
@@ -515,6 +562,39 @@ struct ApiServer::Impl
         };
     }
 
+    // Резюметата, които се правят в момента: на книга - по едно. Двама
+    // студенти, поискали същото, се редят: вторият получава готовото.
+    DailyCount librarySummaries; // с ключа на библиотеката - да стигне за всички
+    std::mutex summaryMutex;
+    std::map<int, std::weak_ptr<std::mutex>> summaryTurns;
+    std::shared_ptr<std::mutex> summaryTurn(int editionId)
+    {
+        const std::lock_guard<std::mutex> lock(summaryMutex);
+        std::shared_ptr<std::mutex> turn = summaryTurns[editionId].lock();
+        if (!turn)
+            summaryTurns[editionId] = turn = std::make_shared<std::mutex>();
+        return turn;
+    }
+
+    // Пита ИИ с първия акаунт, който стане. Слаб отговор се иска още веднъж:
+    // OpenRouter избира друг модел.
+    BookSummary::Verdict writeSummary(const QList<AiAccount> &accounts, const QJsonArray &messages, EditionSummary *summary,
+                                      AiError *error) const
+    {
+        for (const AiAccount &account : accounts) {
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                const auto answer = ai.answer(account, messages, &summary->model, error);
+                if (!answer)
+                    break;
+                const auto verdict = BookSummary::check(*answer, &summary->text);
+                if (verdict != BookSummary::Verdict::Bad)
+                    return verdict;
+                *error = {502, QStringLiteral("ИИ не успя да напише добро резюме. Опитайте пак."), {}};
+            }
+        }
+        return BookSummary::Verdict::Bad;
+    }
+
     std::optional<Edition> editionFromPath(const httplib::Request &req, httplib::Response &res) const
     {
         const auto e = editions.findById(fromStd(req.matches[1]).toInt());
@@ -534,6 +614,7 @@ struct ApiServer::Impl
     void registerRoutes();
     void registerInquiries();
     void registerAi();
+    void registerSummaries();
     void registerWebApp();
 };
 
@@ -569,7 +650,7 @@ void ApiServer::Impl::registerRoutes()
 
     // Вход без Google - само за разработка (--dev) и само от същия компютър.
     route("POST", "/api/v1/auth/dev", Public, [this](const ApiUser &, const httplib::Request &req, httplib::Response &res) {
-        if (!options.devLogin || !isLoopback(req)) {
+        if (!options.devLogin || !isLocalRequest(req)) {
             sendError(res, 404, QStringLiteral("Няма такъв адрес."));
             return;
         }
@@ -823,6 +904,7 @@ void ApiServer::Impl::registerRoutes()
 
     registerInquiries();
     registerAi();
+    registerSummaries();
 
     // Сесия четене от уеб приложението -> таб "Статистика" при библиотекаря.
     route("POST", "/api/v1/reading-sessions", CompleteProfile, [](const ApiUser &user, const httplib::Request &req, httplib::Response &res) {
@@ -953,7 +1035,7 @@ void ApiServer::Impl::registerInquiries()
             sendError(res, 422, error);
             return;
         }
-        ++writtenToday[user.email];
+        writtenToday.add(user.email);
         sendInquiry(res, owner, id);
     });
 
@@ -975,7 +1057,7 @@ void ApiServer::Impl::registerInquiries()
             sendProblem(res, error);
             return;
         }
-        ++writtenToday[user.email];
+        writtenToday.add(user.email);
         sendInquiry(res, owner, id);
     });
 
@@ -1102,6 +1184,98 @@ void ApiServer::Impl::registerAi()
     }, false);
 }
 
+// Кратко резюме на книга. Първият, който го поиска, чака търсенето и ИИ, а
+// после готовото го виждат всички - и тези без ИИ.
+void ApiServer::Impl::registerSummaries()
+{
+    route("POST", R"(/api/v1/editions/(\d+)/summary)", CompleteProfile, [this](const ApiUser &user, const httplib::Request &req, httplib::Response &res) {
+        std::optional<Edition> book;
+        std::optional<EditionSummary> ready;
+        bool libraryPays = false;
+        const auto load = [&] {
+            book = editionFromPath(req, res);
+            if (book)
+                ready = EditionSummaryRepository().find(book->id);
+            libraryPays = librarySummaries.of(user.email) < kMaxLibrarySummaries;
+        };
+        runInWorker(load);
+        if (!book)
+            return;
+
+        // Първо акаунтът на библиотеката - въпросите на студента остават за
+        // „Обясни“. Неговият е резерва, а ако и той липсва, трябва вход.
+        QList<AiAccount> accounts;
+        if (const QString key = searchKeys.current().openRouterKey; !key.isEmpty() && libraryPays)
+            accounts.append({QStringLiteral("library"), key});
+        const auto own = aiAccount(user, req);
+        if (own)
+            accounts.append(*own);
+        const auto needsLogin = [&res] {
+            sendError(res, 409, QStringLiteral("За тази книга още няма резюме. Влезте в OpenRouter, за да го направим."),
+                      QStringLiteral("ai_key"));
+        };
+        if (!ready && accounts.isEmpty()) {
+            needsLogin();
+            return;
+        }
+
+        // Ако в интернет няма нищо за книгата, приложението праща текста на
+        // първите ѝ страници. Не можем да проверим дали наистина е от нея,
+        // затова такова резюме получава само този студент - не се записва.
+        const QString pages = jsonBody(req).value_or(QJsonObject()).value(QStringLiteral("pages")).toString().trimmed();
+        std::unique_lock<std::mutex> turn;
+        const auto order = summaryTurn(book->id);
+        if (!ready && pages.isEmpty()) {
+            turn = std::unique_lock<std::mutex>(*order);
+            runInWorker(load); // докато сме чакали, може вече да е готово
+            if (!book)
+                return;
+        }
+        if (ready) {
+            sendJson(res, 200, summaryJson(*ready, true));
+            return;
+        }
+
+        EditionSummary summary;
+        QJsonArray messages;
+        if (pages.isEmpty()) {
+            const BookSources::Found found = bookSources.find(*book);
+            if (found.texts.isEmpty()) {
+                sendError(res, 404, found.complete ? QStringLiteral("В интернет няма описание на тази книга.")
+                                                   : QStringLiteral("Източниците в интернет не отговарят. Опитайте по-късно."),
+                          QStringLiteral("nothing_found"));
+                return;
+            }
+            for (const BookText &t : found.texts)
+                summary.sources.append({t.name, t.url});
+            messages = BookSummary::fromSources(*book, found.texts);
+        } else {
+            messages = BookSummary::fromFirstPages(*book, pages);
+        }
+
+        if (accounts.size() > (own ? 1 : 0)) // участва и библиотеката
+            runInWorker([&] { librarySummaries.add(user.email); });
+        AiError error;
+        switch (writeSummary(accounts, messages, &summary, &error)) {
+        case BookSummary::Verdict::Nothing:
+            sendError(res, 404, QStringLiteral("От намереното не се разбира за какво е книгата."), QStringLiteral("nothing_found"));
+            return;
+        case BookSummary::Verdict::Bad:
+            // Отказан ключ на библиотеката не е грешка на студента.
+            if (!own && !error.code.isEmpty())
+                needsLogin();
+            else
+                sendAiError(res, error);
+            return;
+        case BookSummary::Verdict::Good:
+            break;
+        }
+        if (pages.isEmpty())
+            runInWorker([&] { EditionSummaryRepository().save(book->id, summary, nullptr); });
+        sendJson(res, 200, summaryJson(summary, pages.isEmpty()));
+    }, false);
+}
+
 void ApiServer::Impl::registerWebApp()
 {
     // Заглавия за сигурност на всеки отговор.
@@ -1190,16 +1364,14 @@ bool ApiServer::start(const QString &host, int port, QString *errorMessage)
         d->runInWorker([] { Database::close(); });
         return false;
     }
-    d->listenThread = std::thread([this] { d->http.listen_after_bind(); });
-    d->http.wait_until_ready();
+    d->http.run();
     return true;
 }
 
 void ApiServer::stop()
 {
-    if (d->listenThread.joinable()) {
-        d->http.stop();
-        d->listenThread.join();
+    if (d->http.isRunning()) {
+        d->http.finish();
         d->runInWorker([] { Database::close(); });
     }
 }

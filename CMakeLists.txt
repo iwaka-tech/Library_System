@@ -111,6 +111,8 @@ qt_add_library(librarycore STATIC
     src/notes.cpp
     src/inquiries.h
     src/inquiries.cpp
+    src/editionsummary.h
+    src/editionsummary.cpp
     src/secretkey.h
     src/readingstats.h
     src/readingstats.cpp
@@ -185,6 +187,8 @@ qt_add_executable(LibrarySystem WIN32
     src/profiledialog.cpp
     src/studentstab.h
     src/studentstab.cpp
+    src/inquiriestab.h
+    src/inquiriestab.cpp
     src/scandialog.h
     src/scandialog.cpp
     src/pagelist.h
@@ -260,6 +264,11 @@ set_tests_properties(tst_ocr tst_pagecheck tst_neuralreader PROPERTIES ENVIRONME
 # Тест за клетката с дата от прозорците - иска и Qt Widgets.
 add_library_test(tst_datetableitem)
 target_link_libraries(tst_datetableitem PRIVATE Qt6::Widgets)
+# Табът „Запитвания“. Multimedia е заради бутона му за видео урок.
+add_library_test(tst_inquiriestab)
+target_sources(tst_inquiriestab PRIVATE src/inquiriestab.h src/inquiriestab.cpp
+    src/tutorialdialog.h src/tutorialdialog.cpp)
+target_link_libraries(tst_inquiriestab PRIVATE Qt6::Widgets Qt6::Multimedia Qt6::MultimediaWidgets)
 # Частите на прозореца за сканиране, които работят и без камера.
 add_library_test(tst_scanwidgets)
 target_sources(tst_scanwidgets PRIVATE src/pagelist.h src/pagelist.cpp src/reviewpanel.h src/reviewpanel.cpp

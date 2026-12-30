@@ -4,13 +4,16 @@
 // на библиотекаря).
 //
 // Как работи:
-//  - cpp-httplib (един .h файл, MIT лиценз) приема заявките в своите нишки;
+//  - cpp-httplib (един .h файл, MIT лиценз) приема заявките, а ги обслужват
+//    нишки на Qt (вж. httpserver.h);
 //  - цялата работа с базата се прави в ЕДНА отделна нишка ("работник"),
 //    защото връзката към базата в Qt може да се ползва само от нишката,
-//    която я е отворила. Нишките на httplib "подават" задачата на работника
-//    и чакат резултата;
+//    която я е отворила. Нишките на заявките "подават" задачата на
+//    работника и чакат резултата;
 //  - логиката (проверки, заявки) е същата като в настолната програма -
 //    Repository класовете от librarycore.
+
+#include "booksources.h"
 
 #include <QString>
 #include <QUrl>
@@ -42,6 +45,8 @@ public:
         QUrl webOfScienceUrl = QUrl(QStringLiteral("https://api.clarivate.com/apis/wos-starter/v1"));
         QUrl proQuestUrl = QUrl(QStringLiteral("https://fedsearch.proquest.com"));
         QUrl pubMedUrl = QUrl(QStringLiteral("https://eutils.ncbi.nlm.nih.gov/entrez/eutils"));
+        // Откъде се взима материал за резюметата на книгите.
+        BookSources::Urls bookSources;
         QString aiBaseUrl;        // само за тестове и разработка: фалшив OpenRouter
         bool devLogin = false;    // вход без Google - САМО за разработка, само от същия компютър
         bool secureCookie = true; // бисквитката само по HTTPS (изключва се за локална разработка)

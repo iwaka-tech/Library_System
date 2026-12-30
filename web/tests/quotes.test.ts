@@ -37,6 +37,15 @@ test('от няколко еднакви места се избира запом
   assert.deepEqual(findQuote(page, 'вода', 0), [0, 4])
 })
 
+test('в подредения наново текст мястото се смята от абзаца', () => {
+  // На страницата преди втория абзац има таблица с 500 букви, тук я няма.
+  const shown = 'вода и лед' + 'вода и пара, вода'
+  const places = [{ index: 0, at: 40 }, { index: 10, at: 550 }]
+  assert.deepEqual(findQuote(shown, 'вода', 552, places), [10, 14])
+  assert.deepEqual(findQuote(shown, 'вода', 560, places), [23, 27])
+  assert.deepEqual(findQuote(shown, 'вода', 41, places), [0, 4])
+})
+
 test('препратката се вмъква на мястото на курсора', () => {
   assert.deepEqual(insertMarker('', 0, 1), { body: '[1] ', cursor: 4 })
   assert.deepEqual(insertMarker('Важно.', 5, 2), { body: 'Важно [2].', cursor: 9 })

@@ -30,6 +30,7 @@ private slots:
     void upgradesDatabaseFromOlderVersion();
     void newFacultyIsAddedOnlyOnce();
     void readingSessionsBecomeAnonymous();
+    void oldInquiriesGetLastingNumbers();
     void splitIgnoresSemicolonsInComments();
     void cannotLoanBorrowedMaterial();
     void canLoanAgainAfterReturn();
@@ -51,12 +52,14 @@ void TestDatabase::cleanup()
 
 void TestDatabase::createsAllTables()
 {
-    QSqlQuery query(QStringLiteral("SELECT name FROM sqlite_master WHERE type = 'table'"));
+    // sqlite_sequence я прави самата SQLite - там помни докъде е AUTOINCREMENT.
+    QSqlQuery query(QStringLiteral("SELECT name FROM sqlite_master WHERE type = 'table'"
+                                   " AND name <> 'sqlite_sequence'"));
     QSet<QString> tables;
     while (query.next())
         tables.insert(query.value(0).toString());
 
-    const QSet<QString> expected{"categories", "materials", "readers", "loans", "librarians", "e_resources", "e_editions", "student_fields", "students", "student_values", "reading_sessions", "reading_session_groups", "reading_progress", "bookmarks", "notes", "note_quotes", "inquiries", "inquiry_messages", "api_sessions"};
+    const QSet<QString> expected{"categories", "materials", "readers", "loans", "librarians", "e_resources", "e_editions", "edition_summaries", "edition_summary_sources", "student_fields", "students", "student_values", "reading_sessions", "reading_session_groups", "reading_progress", "bookmarks", "notes", "note_quotes", "inquiries", "inquiry_messages", "api_sessions"};
     QCOMPARE(tables, expected);
 }
 
@@ -174,6 +177,7 @@ void TestDatabase::newFacultyIsAddedOnlyOnce()
     Database::close();
     QVERIFY2(Database::open(path, &error), qPrintable(error));
     QCOMPARE(options().count(faculty), 0);
+    Database::close();
 }
 
 // Промяна 2: старите сесии четене губят имейла на студента, но остават
@@ -231,6 +235,69 @@ void TestDatabase::readingSessionsBecomeAnonymous()
         }
         Database::close();
     }
+}
+
+// Промяна 3: въпросите от „Питай библиотеката“ се преместват в нова таблица,
+// която не дава номера на изтрит въпрос на следващия. Нищо не се губи.
+void TestDatabase::oldInquiriesGetLastingNumbers()
+{
+    Database::close();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("inquiries.db"));
+    QString error;
+    QVERIFY2(Database::open(path, &error), qPrintable(error));
+    // Таблицата от версия 2, с един въпрос с име и един анонимен.
+    for (const char *sql : {
+             "DROP TABLE inquiries",
+             "CREATE TABLE inquiries (id INTEGER PRIMARY KEY,"
+             " student_email TEXT REFERENCES students(email) ON DELETE CASCADE,"
+             " key_hash TEXT UNIQUE CHECK (length(key_hash) = 64), about TEXT CHECK (length(about) <= 300),"
+             " answered_to INTEGER NOT NULL DEFAULT 0, seen_to INTEGER NOT NULL DEFAULT 0,"
+             " CHECK ((student_email IS NULL) <> (key_hash IS NULL)))",
+             "CREATE INDEX idx_inquiries_student ON inquiries(student_email)",
+             "INSERT INTO students (email) VALUES ('ivan@trakia-uni.bg')",
+             "INSERT INTO inquiries VALUES (4, 'ivan@trakia-uni.bg', NULL, 'Химия', 11, 10)",
+             "INSERT INTO inquiries VALUES (7, NULL, printf('%064d', 1), NULL, 0, 0)",
+             "INSERT INTO inquiry_messages VALUES (10, 4, 'student', 'Въпрос', '2026-12-24')",
+             "INSERT INTO inquiry_messages VALUES (11, 4, 'library', 'Отговор', '2026-12-24')",
+             "INSERT INTO inquiry_messages VALUES (12, 7, 'student', 'Анонимен', '2026-12-24')",
+             "PRAGMA user_version = 2"}) {
+        QSqlQuery q;
+        QVERIFY2(q.exec(QString::fromUtf8(sql)), qPrintable(q.lastError().text()));
+    }
+    const auto rows = [](const QString &sql) {
+        QStringList list;
+        QSqlQuery q(sql);
+        while (q.next()) {
+            QStringList row;
+            for (int i = 0; i < q.record().count(); ++i)
+                row << q.value(i).toString();
+            list << row.join(QLatin1Char('|'));
+        }
+        return list;
+    };
+    const QString inquiries = QStringLiteral("SELECT * FROM inquiries ORDER BY id");
+    const QString messages = QStringLiteral("SELECT * FROM inquiry_messages ORDER BY id");
+    const QStringList inquiriesBefore = rows(inquiries);
+    const QStringList messagesBefore = rows(messages);
+    QCOMPARE(inquiriesBefore.size(), 2);
+    QCOMPARE(messagesBefore.size(), 3);
+
+    for (int i = 0; i < 2; ++i) { // второто отваряне не променя нищо
+        Database::close();
+        QVERIFY2(Database::open(path, &error), qPrintable(error));
+        QCOMPARE(rows(inquiries), inquiriesBefore);
+        QCOMPARE(rows(messages), messagesBefore);
+    }
+
+    QSqlQuery q;
+    QVERIFY(q.exec(QStringLiteral("DELETE FROM inquiries WHERE id = 7")));
+    QCOMPARE(rows(messages).size(), 2); // връзката между таблиците работи и след преместването
+    QVERIFY(q.exec(QStringLiteral("INSERT INTO inquiries (key_hash) VALUES (printf('%064d', 2))")));
+    QCOMPARE(q.lastInsertId().toInt(), 8); // а не отново 7
+    q.finish();
+    Database::close();
 }
 
 void TestDatabase::splitIgnoresSemicolonsInComments()

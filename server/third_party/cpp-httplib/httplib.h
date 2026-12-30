@@ -6226,7 +6226,7 @@ inline bool is_websocket_upgrade(const Request &req) {
 
 // Unpredictable bytes for masking keys (RFC 6455 Section 5.3) and nonces
 inline void fill_random_bytes(unsigned char *out, size_t n) {
-  thread_local std::random_device rd;
+  std::random_device rd; // LibrarySystem: was thread_local, see README.md
   size_t filled = 0;
   while (filled < n) {
     auto v = rd();
@@ -6658,7 +6658,8 @@ inline bool parse_trailers(stream_line_reader &line_reader, Headers &dest,
   // chunked transfer coding data without the final CRLF.
 
   // RFC 7230 Section 4.1.2 - Headers prohibited in trailers
-  thread_local case_ignore::unordered_set<std::string> prohibited_trailers = {
+  // LibrarySystem: was thread_local, see README.md
+  static const case_ignore::unordered_set<std::string> prohibited_trailers = {
       "transfer-encoding",
       "content-length",
       "host",
@@ -15091,7 +15092,8 @@ inline Server &Server::Options(const std::string &pattern, Handler handler) {
 }
 
 inline const std::set<std::string> &Server::builtin_methods() {
-  thread_local const std::set<std::string> methods{
+  // LibrarySystem: was thread_local, see README.md
+  static const std::set<std::string> methods{
       "GET",     "HEAD",    "POST",  "PUT",   "DELETE",
       "CONNECT", "OPTIONS", "TRACE", "PATCH", "PRI"};
   return methods;

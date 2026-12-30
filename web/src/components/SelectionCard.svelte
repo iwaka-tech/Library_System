@@ -12,12 +12,14 @@
   let {
     picked,
     canQuote,
+    canExplain,
     onQuote,
     onExplain,
     onClose,
   }: {
     picked: Picked
     canQuote: boolean
+    canExplain: boolean // без интернет ИИ го няма
     onQuote: () => void
     onExplain: () => void
     onClose: () => void
@@ -102,9 +104,11 @@
         <span aria-hidden="true">❝</span> Цитирай
       </button>
     {/if}
-    <button onclick={onExplain} disabled={picked.text.length > MAX_EXPLAIN} title={picked.text.length > MAX_EXPLAIN ? `До ${MAX_EXPLAIN} знака наведнъж` : ''}>
-      <span aria-hidden="true">✨</span> Обясни
-    </button>
+    {#if canExplain}
+      <button onclick={onExplain} disabled={picked.text.length > MAX_EXPLAIN} title={picked.text.length > MAX_EXPLAIN ? `До ${MAX_EXPLAIN} знака наведнъж` : ''}>
+        <span aria-hidden="true">✨</span> Обясни
+      </button>
+    {/if}
     <button class="icon" aria-label="Затвори" onclick={onClose}>✕</button>
   </div>
   {#if translation}

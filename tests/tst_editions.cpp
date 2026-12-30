@@ -8,6 +8,7 @@
 #include "database.h"
 #include "ebookmetadata.h"
 #include "editionrepository.h"
+#include "editionsummary.h"
 
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -58,6 +59,8 @@ private slots:
     void removeDeletesFile();
     void verifyDetectsChangedFile();
     void categoryWithEditionCannotBeDeleted();
+    void summaryIsSavedAndReplaced();
+    void summaryBelongsToItsBook();
 
 private:
     QString write(const QString &name, const QByteArray &data);
@@ -548,6 +551,76 @@ void TestEditions::categoryWithEditionCannotBeDeleted()
         if (item.category.id == category.id)
             counted = item.materialCount == 1;
     QVERIFY(counted);
+}
+
+void TestEditions::summaryIsSavedAndReplaced()
+{
+    EditionRepository repo{FileStore(m_storeRoot)};
+    const QString path = makeEpub();
+    auto e = repo.prepareFromFile(path, nullptr);
+    QVERIFY(repo.insert(*e, path, nullptr));
+    const EditionSummaryRepository summaries;
+    QVERIFY(!summaries.find(e->id));
+
+    QString error;
+    EditionSummary s;
+    s.text = QStringLiteral("  Роман за живота в малък град.  ");
+    s.model = QStringLiteral("test/model:free");
+    s.sources = {{QStringLiteral("Уикипедия"), QStringLiteral("https://bg.wikipedia.org/wiki/X")},
+                 {QStringLiteral("Описание в каталога"), {}}};
+    QVERIFY2(summaries.save(e->id, s, &error), qPrintable(error));
+    auto saved = summaries.find(e->id);
+    QCOMPARE(saved->text, QStringLiteral("Роман за живота в малък град."));
+    QCOMPARE(saved->model, s.model);
+    QCOMPARE(saved->createdOn, QDate::currentDate());
+    QCOMPARE(saved->sources.size(), 2);
+    QCOMPARE(saved->sources.at(0).url, s.sources.at(0).url); // редът се пази
+    QVERIFY(saved->sources.at(1).url.isEmpty());
+
+    s.text = QStringLiteral("Ново резюме.");
+    s.sources = {};
+    QVERIFY(summaries.save(e->id, s, nullptr));
+    QCOMPARE(summaries.find(e->id)->text, s.text);
+    QCOMPARE(summaries.find(e->id)->sources.size(), 0); // старите източници не остават
+
+    // Празно резюме или несъществуваща книга: старото не се губи.
+    s.text = QStringLiteral(" ");
+    QVERIFY(!summaries.save(e->id, s, &error));
+    QCOMPARE(summaries.find(e->id)->text, QStringLiteral("Ново резюме."));
+    s.text = QStringLiteral("x");
+    QVERIFY(!summaries.save(999, s, &error));
+
+    QVERIFY(summaries.remove(e->id, nullptr));
+    QVERIFY(!summaries.find(e->id));
+    QVERIFY(summaries.remove(e->id, nullptr)); // няма какво да се трие - не е грешка
+}
+
+// Сменено заглавие или автор: резюмето може да е за друга книга.
+void TestEditions::summaryBelongsToItsBook()
+{
+    EditionRepository repo{FileStore(m_storeRoot)};
+    const QString path = makeEpub();
+    auto e = repo.prepareFromFile(path, nullptr);
+    QVERIFY(repo.insert(*e, path, nullptr));
+    const EditionSummaryRepository summaries;
+    const EditionSummary s{QStringLiteral("Роман."), {{QStringLiteral("Уикипедия"), QStringLiteral("https://x")}}, {}, {}};
+    QVERIFY(summaries.save(e->id, s, nullptr));
+
+    e->description = QStringLiteral("ново описание");
+    e->categoryId = CategoryRepository().all().first().id;
+    e->title += QLatin1Char(' '); // само интервал - заглавието е същото
+    QVERIFY(repo.update(*e, nullptr));
+    QVERIFY(summaries.find(e->id));
+    e->author = QStringLiteral("Друг автор");
+    QVERIFY(repo.update(*e, nullptr));
+    QVERIFY(!summaries.find(e->id));
+
+    // Изтрита книга: и резюмето, и източниците му изчезват.
+    QVERIFY(summaries.save(e->id, s, nullptr));
+    QVERIFY(repo.remove(e->id, nullptr));
+    QSqlQuery left(QStringLiteral("SELECT (SELECT COUNT(*) FROM edition_summaries) + (SELECT COUNT(*) FROM edition_summary_sources)"));
+    QVERIFY(left.next());
+    QCOMPARE(left.value(0).toInt(), 0);
 }
 
 QTEST_GUILESS_MAIN(TestEditions)

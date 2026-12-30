@@ -1,7 +1,7 @@
 #pragma once
 
-// Ключовете за базите данни - от един файл на сървъра (server-keys.ini,
-// образец: server/server-keys.example.ini).
+// Ключовете за външните услуги (базите данни, ИИ) - от един файл на сървъра
+// (server-keys.ini, образец: server/server-keys.example.ini).
 //
 // Ключовете са на библиотеката и остават на сървъра: не влизат в git, не
 // стигат до браузъра на студента и не се показват в съобщенията за грешка.
@@ -20,6 +20,9 @@ struct SearchKeys
     QString proQuestPassword;
     QString pubMedKey;        // по желание: 10 вместо 3 заявки в секунда
     QString openAlexKey;      // openalex.org/settings/api
+    // За резюметата на книгите (booksummary.h) - по желание:
+    QString openRouterKey;    // ИИ на библиотеката; без него - на студента
+    QString webSearchKey;     // Tavily: търсене в целия интернет
 
     int revision = 0; // расте при всяка промяна на файла
 };

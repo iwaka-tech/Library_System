@@ -212,6 +212,25 @@ CREATE TABLE IF NOT EXISTS e_editions (
 );
 CREATE INDEX IF NOT EXISTS ix_e_editions_category ON e_editions(category_id);
 
+-- Кратко резюме на книгата от ИИ - бутонът „Резюме“ в приложението на
+-- студентите. Прави го сървърът, когато някой го поиска за пръв път, а после
+-- го виждат всички. Кой го е поискал, не се записва.
+CREATE TABLE IF NOT EXISTS edition_summaries (
+    edition_id INTEGER PRIMARY KEY REFERENCES e_editions(id) ON DELETE CASCADE,
+    body       TEXT NOT NULL CHECK (trim(body) <> ''),
+    model      TEXT NOT NULL,                       -- кой модел го е написал
+    created_on TEXT NOT NULL DEFAULT (date('now', 'localtime'))
+);
+
+-- По какво е написано - показва се под резюмето, за да може да се провери.
+CREATE TABLE IF NOT EXISTS edition_summary_sources (
+    edition_id INTEGER NOT NULL REFERENCES edition_summaries(edition_id) ON DELETE CASCADE,
+    position   INTEGER NOT NULL,
+    name       TEXT    NOT NULL CHECK (trim(name) <> ''),
+    url        TEXT,                                -- NULL = описанието в каталога
+    PRIMARY KEY (edition_id, position)
+);
+
 
 -- ---------------------------------------------------------------------
 -- Профил на студента. Кои полета има профилът, решава библиотекарят
@@ -318,7 +337,9 @@ CREATE TABLE IF NOT EXISTS note_quotes (
 --    получава случаен ключ, а в базата остава само SHA-256 на ключа, колкото
 --    същият браузър да може да прочете отговора.
 CREATE TABLE IF NOT EXISTS inquiries (
-    id            INTEGER PRIMARY KEY,
+    -- AUTOINCREMENT: номерът на изтрит въпрос не се дава на следващия. Иначе
+    -- отговор, който библиотекарят пише в момента, би отишъл при друг студент.
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
     student_email TEXT    REFERENCES students(email) ON DELETE CASCADE,
     key_hash      TEXT    UNIQUE CHECK (length(key_hash) = 64),
     about         TEXT    CHECK (length(about) <= 300), -- за коя книга или статия е

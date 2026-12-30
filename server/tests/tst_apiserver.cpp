@@ -5,16 +5,18 @@
 #include "apiserver.h"
 #include "apisessions.h"
 #include "editionrepository.h"
+#include "editionsummary.h"
+#include "httpserver.h"
 #include "inquiries.h"
 #include "notes.h"
 #include "readingstats.h"
 #include "studentrepository.h"
 
-#include "httplib.h"
-
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QTemporaryDir>
@@ -22,7 +24,9 @@
 #include <QtTest>
 
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -62,10 +66,15 @@ private slots:
     void initTestCase();
     void cleanupTestCase();
     void init();
+    void cleanup();
 
+    void requestsRunInQtThreads();
+    void threadsAreSafeWithMinGW();
     void health();
     void protectedWithoutLogin();
+    void secondServerCannotTakeThePort();
     void devLoginRejectsForeignDomain();
+    void devLoginOnlyOnLocalAddress();
     void devLoginSetsHttpOnlyCookie();
     void tokenIsStoredHashed();
     void forgedCookieIsRejected();
@@ -96,6 +105,13 @@ private slots:
     void aiBusyModelIsRetried();
     void aiStopsWhenStudentLeaves();
     void aiCookieBelongsToOneStudent();
+    void summaryIsWrittenOnceForEveryone();
+    void summaryNeedsAi();
+    void summaryWithLibraryKey();
+    void libraryKeyHasDailyLimit();
+    void summaryFromFirstPagesIsPrivate();
+    void badSummaryIsNotShown();
+    void summaryForTwoAtOnce();
     void readingSessionIdempotent();
     void readingSessionValidation();
     void postWithoutJsonIsRejected();
@@ -107,6 +123,7 @@ private slots:
     void scholarSearchNormalizes();
     void scholarSearchPassesFiltersAndKey();
     void scholarSearchIsCached();
+    void scholarRequestsGoTogether();
     void scholarFiltersAreValidated();
     void editionsYearFilter();
     void scholarSearchErrors();
@@ -125,17 +142,22 @@ private:
     // Същият студент, но със свързан ИИ (добавена бисквитка lib_ai).
     httplib::Headers withAi(const httplib::Headers &auth);
     void startFakeAi();
+    // Нова книга, за която „Уикипедия“ знае; думи в заглавието ѝ управляват ИИ.
+    int addBook(const QString &title);
+    httplib::Result summary(int book, const httplib::Headers &auth, const QJsonObject &body = {});
+    std::optional<EditionSummary> savedSummary(int book);
 
     QTemporaryDir m_dir;
     std::unique_ptr<ApiServer> m_server;
-    httplib::Server m_fakeGoogle;
-    std::thread m_googleThread;
+    HttpServer m_fakeGoogle;
     int m_googlePort = 0;
     int m_googleStatus = 200; // какво да отговори фалшивият Google
     std::atomic<int> m_openAlexHits{0};
     std::mutex m_openAlexMutex;
     std::string m_openAlexLastQuery; // последната заявка за резултати
     std::vector<std::string> m_openAlexFacetQueries; // заявките за броячи
+    int m_openAlexTogether = 0; // колко заявки "together" са дошли, преди да отговорим на първата
+    std::condition_variable m_openAlexArrived;
     std::mutex m_aiMutex;
     std::string m_aiBody; // последната заявка към фалшивия OpenRouter
     httplib::Headers m_aiHeaders;
@@ -143,6 +165,7 @@ private:
     std::atomic<int> m_aiRemaining{47}; // оставащи въпроси; -1 = не казва
     std::atomic<bool> m_aiAborted{false};
     int m_pdfId = 0;
+    QList<int> m_addedBooks; // от addBook(); изтриват се след всеки тест
     int m_epubId = 0;
     QByteArray m_pdfBytes;
 };
@@ -150,17 +173,35 @@ private:
 void TestApiServer::initTestCase()
 {
     QVERIFY(m_dir.isValid());
+    // Името на нишката, която обслужва заявката.
+    m_fakeGoogle.Get("/thread", [](const httplib::Request &, httplib::Response &res) {
+        res.set_content(QThread::currentThread()->objectName().toStdString(), "text/plain");
+    });
     // Фалшив Google tokeninfo: връща aud = test-client, ако m_googleStatus == 200.
     m_fakeGoogle.Get("/tokeninfo", [this](const httplib::Request &, httplib::Response &res) {
         res.status = m_googleStatus;
         res.set_content(R"({"aud":"test-client"})", "application/json");
     });
-    // Фалшив OpenAlex: две публикации; "limit" връща 429 (изчерпан лимит).
+    // Фалшив OpenAlex: две публикации; "limit" връща 429 (изчерпан лимит), а
+    // "overload" - 503 (претоварен: тогава не приема търсене без ключ).
     m_fakeGoogle.Get("/works", [this](const httplib::Request &req, httplib::Response &res) {
         ++m_openAlexHits;
         if (req.get_param_value("search") == "limit") {
             res.status = 429;
             return;
+        }
+        if (req.get_param_value("search") == "overload") {
+            res.status = 503;
+            return;
+        }
+        if (req.get_param_value("search") == "together") { // не отговаря, докато не дойдат и трите
+            std::unique_lock<std::mutex> lock(m_openAlexMutex);
+            ++m_openAlexTogether;
+            m_openAlexArrived.notify_all();
+            if (!m_openAlexArrived.wait_for(lock, std::chrono::seconds(5), [this] { return m_openAlexTogether == 3; })) {
+                res.status = 500;
+                return;
+            }
         }
         if (req.has_param("group_by")) {
             {
@@ -200,8 +241,7 @@ void TestApiServer::initTestCase()
     });
     startFakeAi();
     m_googlePort = m_fakeGoogle.bind_to_any_port("127.0.0.1");
-    m_googleThread = std::thread([this] { m_fakeGoogle.listen_after_bind(); });
-    m_fakeGoogle.wait_until_ready();
+    m_fakeGoogle.run();
 
     QDir(m_dir.path()).mkpath(QStringLiteral("web"));
     QFile index(m_dir.filePath(QStringLiteral("web/index.html")));
@@ -221,6 +261,9 @@ void TestApiServer::initTestCase()
     o.pubMedUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/pubmed").arg(m_googlePort));
     o.proQuestUrl = o.scopusUrl = o.webOfScienceUrl = QUrl(QStringLiteral("http://127.0.0.1:%1/none").arg(m_googlePort));
     o.aiBaseUrl = QStringLiteral("http://127.0.0.1:%1/openrouter").arg(m_googlePort);
+    o.searchKeysFile = m_dir.filePath(QStringLiteral("server-keys.ini")); // засега го няма
+    const QString sources = QStringLiteral("http://127.0.0.1:%1/sources").arg(m_googlePort);
+    o.bookSources = {sources + QStringLiteral("/wiki"), sources, sources + QStringLiteral("/web")};
     o.devLogin = true;
     o.secureCookie = false;
     m_server = std::make_unique<ApiServer>(o);
@@ -252,8 +295,7 @@ void TestApiServer::initTestCase()
 void TestApiServer::cleanupTestCase()
 {
     m_server.reset();
-    m_fakeGoogle.stop();
-    m_googleThread.join();
+    m_fakeGoogle.finish();
 }
 
 void TestApiServer::init()
@@ -261,6 +303,17 @@ void TestApiServer::init()
     m_googleStatus = 200;
     m_aiRemaining = 47;
     m_aiQuestions = 0;
+}
+
+void TestApiServer::cleanup()
+{
+    if (!m_addedBooks.isEmpty())
+        m_server->runInWorker([this] {
+            for (int id : std::as_const(m_addedBooks))
+                QVERIFY(QSqlQuery().exec(QStringLiteral("DELETE FROM e_editions WHERE id = %1").arg(id)));
+        });
+    m_addedBooks.clear();
+    QFile::remove(m_dir.filePath(QStringLiteral("server-keys.ini")));
 }
 
 httplib::Client TestApiServer::client() const
@@ -299,6 +352,42 @@ void TestApiServer::completeProfile(const httplib::Headers &auth)
     QCOMPARE(r->status, 200);
 }
 
+// Заявките вървят в нишки на Qt, а не в std::thread на httplib. Защо това е
+// важно - вж. httpserver.h.
+void TestApiServer::requestsRunInQtThreads()
+{
+    httplib::Client google("127.0.0.1", m_googlePort);
+    const auto r = google.Get("/thread");
+    QVERIFY(r);
+    QCOMPARE(r->body, std::string("requests"));
+}
+
+// Повредата на паметта, описана в httpserver.h, се вижда веднъж на около сто
+// пускания. Затова проверяваме двете правила срещу нея, а не последиците.
+void TestApiServer::threadsAreSafeWithMinGW()
+{
+    const auto codeOf = [](const QString &path) { // без коментарите
+        static const QRegularExpression comment(QStringLiteral("//[^\\n]*"));
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).remove(comment) : QString();
+    };
+    static const QRegularExpression unsafe(QStringLiteral("\\b(std::(thread|jthread|async)|thread_local)\\b"));
+    int files = 0;
+    for (const char *folder : {"../src", "../../src"}) { // сървърът и програмата на библиотекаря
+        const QDir dir(QFINDTESTDATA(folder));
+        for (const QString &name : dir.entryList({QStringLiteral("*.cpp"), QStringLiteral("*.h")})) {
+            const QString code = codeOf(dir.filePath(name));
+            QVERIFY2(!code.isEmpty() && !code.contains(unsafe), qPrintable(name));
+            ++files;
+        }
+    }
+    QVERIFY2(files > 50, qPrintable(QString::number(files))); // папките наистина са намерени
+
+    // В httplib са останали пет: в частите за Mbed TLS и wolfSSL, които не
+    // включваме. Друг брой значи нова версия - поправките се нанасят пак.
+    QCOMPARE(codeOf(QFINDTESTDATA("../third_party/cpp-httplib/httplib.h")).count(QLatin1String("thread_local")), 5);
+}
+
 void TestApiServer::health()
 {
     auto r = client().Get("/api/v1/health");
@@ -306,6 +395,14 @@ void TestApiServer::health()
     QCOMPARE(r->status, 200);
     QCOMPARE(obj(r).value("status").toString(), QStringLiteral("ok"));
     QCOMPARE(r->get_header_value("X-Content-Type-Options"), std::string("nosniff"));
+}
+
+// Под Windows httplib сам би пуснал и втори сървър на същия порт (вж. httpserver.h).
+void TestApiServer::secondServerCannotTakeThePort()
+{
+    HttpServer second, third;
+    QVERIFY(!second.bind_to_port("127.0.0.1", m_server->port()));
+    QVERIFY(third.bind_to_any_port("127.0.0.1") > 0); // на свободен порт може
 }
 
 void TestApiServer::protectedWithoutLogin()
@@ -324,6 +421,21 @@ void TestApiServer::devLoginRejectsForeignDomain()
     QVERIFY(r);
     QCOMPARE(r->status, 403);
     QVERIFY(r->get_header_value("Set-Cookie").empty());
+}
+
+// Чужд сайт, чието име сочи към 127.0.0.1: заявката идва от този компютър, но
+// в Host е името на сайта. Без парола оттам не се влиза.
+void TestApiServer::devLoginOnlyOnLocalAddress()
+{
+    const std::string body = json({{"email", "maria@trakia-uni.bg"}});
+    const auto status = [&](const std::string &host) {
+        const auto r = client().Post("/api/v1/auth/dev", httplib::Headers{{"Host", host}}, body, "application/json");
+        return r ? r->status : 0;
+    };
+    QCOMPARE(status("example.com:8090"), 404);
+    QCOMPARE(status("localhost.example.com"), 404);
+    QCOMPARE(status("localhost:8090"), 200);
+    QCOMPARE(status("[::1]:8090"), 200);
 }
 
 void TestApiServer::devLoginSetsHttpOnlyCookie()
@@ -402,6 +514,7 @@ void TestApiServer::catalogSearchAndFilter()
     QCOMPARE(e.value("title").toString(), QStringLiteral("Лекции по химия"));
     QCOMPARE(e.value("category").toString(), QStringLiteral("Учебници"));
     QCOMPARE(e.value("readable").toBool(), true);
+    QCOMPARE(e.value("file").toString().size(), 16); // по него се познава сменена книга
     QCOMPARE(arr(client().Get("/api/v1/editions?category=1", auth)).size(), 1);
     QCOMPARE(arr(client().Get("/api/v1/editions?format=pdf", auth)).size(), 1);
     QVERIFY(arr(client().Get("/api/v1/categories", auth)).size() >= 6);
@@ -826,6 +939,18 @@ void TestApiServer::startFakeAi()
         res.status = ok ? 200 : 403;
         res.set_content(ok ? R"({"key":"good-key-123"})" : R"({"error":{"message":"Invalid code"}})", "application/json");
     });
+    // Фалшива Уикипедия: има статия за всяка книга на Вазов.
+    m_fakeGoogle.Get("/sources/wiki", [](const httplib::Request &req, httplib::Response &res) {
+        const QString search = QString::fromStdString(req.get_param_value("gsrsearch"));
+        const QString title = search.section(QLatin1Char('"'), 1, 1);
+        const QJsonObject page{{"pageid", 1}, {"title", title}, {"index", 1},
+                               {"extract", QStringLiteral("Книга от Иван Вазов за живота в малък български град преди Освобождението и за хората в него.")}};
+        const bool found = search.contains(QStringLiteral("вазов")) || req.has_param("pageids");
+        res.set_content(json({{"query", QJsonObject{{"pages", found ? QJsonArray{page} : QJsonArray()}}}}), "application/json");
+    });
+    m_fakeGoogle.Get("/sources/search.json", [](const httplib::Request &, httplib::Response &res) {
+        res.set_content(R"({"docs":[]})", "application/json");
+    });
     m_fakeGoogle.Post("/openrouter/chat/completions", [this, goodKey](const httplib::Request &req, httplib::Response &res) {
         {
             std::lock_guard<std::mutex> lock(m_aiMutex);
@@ -836,6 +961,17 @@ void TestApiServer::startFakeAi()
         const auto asked = [&req](const char *word) { return req.body.find(word) != std::string::npos; };
         if (!goodKey(req, res))
             return;
+        if (asked("Напиши резюмето")) {
+            if (asked("Светослав Тертер"))
+                std::this_thread::sleep_for(std::chrono::milliseconds(200)); // да се засекат двама студенти
+            const std::string text = asked("ENGLISH")   ? "A novel about life in a small Bulgarian town before the Liberation, and its people."
+                                     : asked("UNKNOWN") ? "НЯМА"
+                                                        : "**Книгата** разказва за живота в малък български град преди Освобождението.";
+            res.set_content("data: {\"model\":\"test/model-a:free\",\"choices\":[{\"delta\":{\"content\":\"" + text
+                                + "\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                            "text/event-stream");
+            return;
+        }
         if (asked("LIMIT") || asked("BUSY-ALWAYS")) {
             res.status = 429;
             return;
@@ -862,14 +998,15 @@ void TestApiServer::startFakeAi()
             return;
         }
         if (asked("FOREVER")) { // пише, докато не го прекъснат
-            res.set_chunked_content_provider("text/event-stream", [this](size_t, httplib::DataSink &sink) {
+            const auto writeForever = [](size_t, httplib::DataSink &sink) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 const std::string s = "data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n";
-                if (sink.is_writable() && sink.write(s.data(), s.size()))
-                    return true;
-                m_aiAborted = true;
-                return false;
-            });
+                return sink.write(s.data(), s.size());
+            };
+            // Последната функция се вика, когато отговорът свърши - както и да е.
+            // Не го отбелязваме в writeForever: понякога самата библиотека първа
+            // вижда затворената връзка и повече не я вика.
+            res.set_chunked_content_provider("text/event-stream", writeForever, [this](bool) { m_aiAborted = true; });
             return;
         }
         // "Здравей" на байт по байт: мрежата може да раздели и самата буква.
@@ -1116,6 +1253,159 @@ void TestApiServer::aiCookieBelongsToOneStudent()
     QVERIFY(clearsAiCookie(client().Post("/api/v1/auth/logout", first, "{}", "application/json")));
 }
 
+// --- резюметата на книгите ---------------------------------------------------
+
+int TestApiServer::addBook(const QString &title)
+{
+    m_server->runInWorker([&] {
+        QSqlQuery q;
+        q.prepare(QStringLiteral("INSERT INTO e_editions (title, author, file_name, format, file_size, sha256)"
+                                 " VALUES (?, 'Иван Вазов', 'x.pdf', 'pdf', 10, ?)"));
+        q.addBindValue(title);
+        q.addBindValue(QString::fromLatin1(QCryptographicHash::hash(title.toUtf8(), QCryptographicHash::Sha256).toHex()));
+        QVERIFY(q.exec());
+        m_addedBooks << q.lastInsertId().toInt();
+    });
+    return m_addedBooks.value(m_addedBooks.size() - 1);
+}
+
+httplib::Result TestApiServer::summary(int book, const httplib::Headers &auth, const QJsonObject &body)
+{
+    return client().Post(QStringLiteral("/api/v1/editions/%1/summary").arg(book).toStdString(), auth, json(body),
+                         "application/json");
+}
+
+std::optional<EditionSummary> TestApiServer::savedSummary(int book)
+{
+    std::optional<EditionSummary> s;
+    m_server->runInWorker([&] { s = EditionSummaryRepository().find(book); });
+    return s;
+}
+
+void TestApiServer::summaryIsWrittenOnceForEveryone()
+{
+    const int book = addBook(QStringLiteral("Нова земя"));
+    auto r = summary(book, withAi(student(QStringLiteral("sum1@trakia-uni.bg"))));
+    QCOMPARE(r->status, 200);
+    const QJsonObject o = obj(r);
+    const QString text = QStringLiteral("Книгата разказва за живота в малък български град преди Освобождението.");
+    QCOMPARE(o.value("text").toString(), text); // без ** от модела
+    QCOMPARE(o.value("model").toString(), QStringLiteral("test/model-a:free"));
+    QCOMPARE(o.value("shared").toBool(), true);
+    const QJsonObject source = o.value("sources").toArray().at(0).toObject();
+    QCOMPARE(source.value("name").toString(), QStringLiteral("Уикипедия"));
+    QCOMPARE(QUrl(source.value("url").toString()), QUrl(QStringLiteral("https://bg.wikipedia.org/wiki/Нова_земя")));
+    {
+        std::lock_guard<std::mutex> lock(m_aiMutex);
+        QVERIFY(QString::fromStdString(m_aiBody).contains(QStringLiteral("живота в малък български град")));
+        QVERIFY(m_aiBody.find("trakia-uni.bg") == std::string::npos); // кой пита, не се изпраща
+    }
+    // Следващият студент го вижда веднага и не му трябва ИИ.
+    r = summary(book, student(QStringLiteral("sum2@trakia-uni.bg")));
+    QCOMPARE(r->status, 200);
+    QCOMPARE(obj(r), o);
+    QCOMPARE(int(m_aiQuestions), 1);
+}
+
+void TestApiServer::summaryNeedsAi()
+{
+    const int book = addBook(QStringLiteral("Казаларската царица"));
+    const auto auth = student(QStringLiteral("sum3@trakia-uni.bg"));
+    auto r = summary(book, auth);
+    QCOMPARE(r->status, 409);
+    QCOMPARE(obj(r).value("code").toString(), QStringLiteral("ai_key"));
+    QCOMPARE(summary(book, {})->status, 401);
+    QCOMPARE(summary(999999, auth)->status, 404);
+    QCOMPARE(int(m_aiQuestions), 0);
+}
+
+void TestApiServer::summaryWithLibraryKey()
+{
+    const auto writeKey = [this](const QByteArray &key) {
+        QFile file(m_dir.filePath(QStringLiteral("server-keys.ini")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("[openrouter]\napi_key=" + key + "\n");
+    };
+    writeKey("good-key-123");
+    const auto noAi = student(QStringLiteral("sum4@trakia-uni.bg"));
+    QCOMPARE(summary(addBook(QStringLiteral("Чичовци")), noAi)->status, 200);
+
+    // Отказан ключ на библиотеката: помага акаунтът на студента, ако има.
+    writeKey("revoked");
+    const int book = addBook(QStringLiteral("Немили-недраги"));
+    auto r = summary(book, noAi);
+    QCOMPARE(r->status, 409);
+    QCOMPARE(obj(r).value("code").toString(), QStringLiteral("ai_key"));
+    QCOMPARE(summary(book, withAi(student(QStringLiteral("sum5@trakia-uni.bg"))))->status, 200);
+}
+
+// Един студент не може да изхарчи резюметата на библиотеката за всички.
+void TestApiServer::libraryKeyHasDailyLimit()
+{
+    QFile file(m_dir.filePath(QStringLiteral("server-keys.ini")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("[openrouter]\napi_key=good-key-123\n");
+    file.close();
+    const auto auth = student(QStringLiteral("sum10@trakia-uni.bg"));
+    const QJsonObject pages{{"pages", "Съдържание: 1. Строеж на атома"}};
+    for (int i = 0; i < 10; ++i)
+        QCOMPARE(summary(m_pdfId, auth, pages)->status, 200);
+    QCOMPARE(summary(m_pdfId, auth, pages)->status, 409); // оттук нататък - със своя ИИ
+    QCOMPARE(summary(m_pdfId, withAi(auth), pages)->status, 200);
+    QCOMPARE(summary(m_pdfId, student(QStringLiteral("sum11@trakia-uni.bg")), pages)->status, 200);
+}
+
+void TestApiServer::summaryFromFirstPagesIsPrivate()
+{
+    const auto auth = withAi(student(QStringLiteral("sum6@trakia-uni.bg")));
+    auto r = summary(m_pdfId, auth); // „Лекции по химия“ - в интернет я няма
+    QCOMPARE(r->status, 404);
+    QCOMPARE(obj(r).value("code").toString(), QStringLiteral("nothing_found"));
+    QCOMPARE(int(m_aiQuestions), 0);
+
+    r = summary(m_pdfId, auth, {{"pages", QStringLiteral("Съдържание: 1. Строеж на атома 2. Химична връзка")}});
+    QCOMPARE(r->status, 200);
+    QCOMPARE(obj(r).value("shared").toBool(true), false);
+    QCOMPARE(obj(r).value("sources").toArray().size(), 0);
+    {
+        std::lock_guard<std::mutex> lock(m_aiMutex);
+        QVERIFY(QString::fromStdString(m_aiBody).contains(QStringLiteral("Строеж на атома")));
+    }
+    // Текстът идва от браузъра и не може да се провери - другите не го виждат.
+    QVERIFY(!savedSummary(m_pdfId));
+}
+
+void TestApiServer::badSummaryIsNotShown()
+{
+    const auto auth = withAi(student(QStringLiteral("sum7@trakia-uni.bg")));
+    const int english = addBook(QStringLiteral("ENGLISH"));
+    QCOMPARE(summary(english, auth)->status, 502);
+    QCOMPARE(int(m_aiQuestions), 2); // питан е и втори модел
+    QVERIFY(!savedSummary(english));
+
+    m_aiQuestions = 0;
+    const int unknown = addBook(QStringLiteral("UNKNOWN"));
+    auto r = summary(unknown, auth);
+    QCOMPARE(r->status, 404);
+    QCOMPARE(obj(r).value("code").toString(), QStringLiteral("nothing_found"));
+    QCOMPARE(int(m_aiQuestions), 1); // „НЯМА“ е отговор, а не грешка
+    QVERIFY(!savedSummary(unknown));
+}
+
+void TestApiServer::summaryForTwoAtOnce()
+{
+    const int book = addBook(QStringLiteral("Светослав Тертер"));
+    const auto first = withAi(student(QStringLiteral("sum8@trakia-uni.bg")));
+    const auto second = withAi(student(QStringLiteral("sum9@trakia-uni.bg")));
+    int otherStatus = 0;
+    const std::unique_ptr<QThread> other(QThread::create([&] { otherStatus = summary(book, second)->status; }));
+    other->start();
+    QCOMPARE(summary(book, first)->status, 200);
+    other->wait();
+    QCOMPARE(otherStatus, 200);
+    QCOMPARE(int(m_aiQuestions), 1); // вторият е изчакал първия
+}
+
 void TestApiServer::readingSessionIdempotent()
 {
     const auto auth = loginAsStudent(QStringLiteral("reader1@trakia-uni.bg"));
@@ -1295,6 +1585,20 @@ void TestApiServer::scholarSearchIsCached()
     QCOMPARE(int(m_openAlexHits), hits + 2); // втора страница - без броячи
 }
 
+// Резултатите и двата брояча се искат едновременно: фалшивият OpenAlex не
+// отговаря на никоя заявка, докато не получи и трите.
+void TestApiServer::scholarRequestsGoTogether()
+{
+    const auto auth = loginAsStudent();
+    completeProfile(auth);
+    auto r = client().Get("/api/v1/search/openalex?q=together", auth);
+    QVERIFY(r);
+    QCOMPARE(r->status, 200);
+    const QJsonObject facets = obj(r).value("facets").toObject();
+    QCOMPARE(facets.value("type").toArray().size(), 2);
+    QCOMPARE(facets.value("field").toArray().size(), 1);
+}
+
 void TestApiServer::scholarFiltersAreValidated()
 {
     const auto auth = loginAsStudent();
@@ -1350,6 +1654,9 @@ void TestApiServer::scholarSearchErrors()
     QVERIFY(limited);
     QCOMPARE(limited->status, 502);
     QVERIFY(obj(limited).value("error").toString().contains(QStringLiteral("лимит")));
+    auto overload = client().Get("/api/v1/search/openalex?q=overload", auth);
+    QCOMPARE(overload->status, 502);
+    QCOMPARE(obj(overload).value("code").toString(), QStringLiteral("limit"));
 }
 
 // "+" в адрес значи интервал: преди "c++" стигаше до OpenAlex като "c" и

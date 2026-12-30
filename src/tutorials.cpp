@@ -19,6 +19,8 @@ QList<Tutorial> Tutorials::all()
          QStringLiteral("Добавяне, преименуване и изтриване на категории.")},
         {QStringLiteral("students"), QStringLiteral("Студенти и полета на профила"),
          QStringLiteral("Какво попълват студентите и как се добавя ново поле.")},
+        {QStringLiteral("inquiries"), QStringLiteral("Запитвания от студенти"),
+         QStringLiteral("Как се отговаря на въпрос от „Питай библиотеката“ и какво вижда студентът.")},
         {QStringLiteral("statistics"), QStringLiteral("Статистика"),
          QStringLiteral("Най-четените книги, кога се чете, филтри по факултет, курс и форма на обучение.")},
         {QStringLiteral("backup"), QStringLiteral("Архив и възстановяване"),

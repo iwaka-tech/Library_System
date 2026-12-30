@@ -42,7 +42,16 @@ export interface Edition {
   formatName: string
   size: number
   readable: boolean
+  file: string // отпечатък на файла - познава се, ако книгата е сменена
   progress?: string
+}
+
+// Кратко резюме на книга от ИИ (вж. server/src/booksummary.h).
+export interface Summary {
+  text: string
+  sources: { name: string; url: string }[] // празен url = описанието в каталога
+  model: string
+  shared: boolean // false = направено по първите страници, вижда го само този студент
 }
 
 // Отметка; position = номер на страница (като текст).

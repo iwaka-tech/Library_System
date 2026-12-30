@@ -28,6 +28,7 @@ private slots:
     void lateRequestDoesNotGoBack();
     void closeWithoutReply();
     void deletedQuestionCannotBeAnswered();
+    void replyToDeletedQuestionDoesNotReachTheNext();
     void deletingProfileRemovesOnlyNamed();
     void eachQuestionHasExactlyOneOwner();
     void validation_data();
@@ -275,6 +276,24 @@ void TestInquiries::deletedQuestionCannotBeAnswered()
     QSqlQuery left(QStringLiteral("SELECT COUNT(*) FROM inquiry_messages"));
     QVERIFY(left.next());
     QCOMPARE(left.value(0).toInt(), 0);
+}
+
+// Студентът изтрива въпроса си, докато библиотекарят му пише, и веднага след
+// това пита друг студент. Отговорът не бива да отиде при него.
+void TestInquiries::replyToDeletedQuestionDoesNotReachTheNext()
+{
+    const int first = m_repository.ask(kIvan, {}, QStringLiteral("Личен въпрос"), &m_error);
+    const int shown = only({kIvan, {}}).lastMessageId();
+    QVERIFY(m_repository.removeOwn({kIvan, {}}, first, &m_error));
+    const int second = m_repository.ask(kMaria, {}, QStringLiteral("Друг въпрос"), &m_error);
+    QVERIFY(second > first);
+
+    QVERIFY(!m_repository.reply(first, QStringLiteral("Отговор за Иван"), shown, &m_error));
+    QVERIFY(!m_repository.closeWithoutReply(first, shown, &m_error));
+    QVERIFY(m_repository.remove(first, &m_error)); // вече го няма - няма и какво да се трие
+    const Inquiry other = only({kMaria, {}});
+    QCOMPARE(other.messages.size(), 1);
+    QVERIFY(other.waiting);
 }
 
 void TestInquiries::deletingProfileRemovesOnlyNamed()

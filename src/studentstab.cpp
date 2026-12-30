@@ -94,6 +94,7 @@ StudentsTab::StudentsTab(QWidget *parent)
     top->addWidget(TutorialUi::showMeButton(QStringLiteral("students")));
 
     m_table = new QTableWidget;
+    m_table->horizontalHeader()->setSortIndicator(0, Qt::AscendingOrder); // от А към Я; Qt сам би започнал отзад напред
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);

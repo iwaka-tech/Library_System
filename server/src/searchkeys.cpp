@@ -40,6 +40,8 @@ void SearchKeysFile::read() const
     keys.openAlexKey = text("openalex/api_key");
     if (keys.openAlexKey.isEmpty())
         keys.openAlexKey = m_openAlexKey;
+    keys.openRouterKey = text("openrouter/api_key");
+    keys.webSearchKey = text("web/api_key");
     keys.revision = m_keys.revision + 1;
     m_keys = keys;
 }

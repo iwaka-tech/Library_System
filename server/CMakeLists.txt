@@ -11,8 +11,14 @@ qt_add_library(servercore STATIC
     src/apisessions.cpp
     src/aiassistant.h
     src/aiassistant.cpp
+    # Кратките резюмета на книгите
+    src/booksources.h
+    src/booksources.cpp
+    src/booksummary.h
+    src/booksummary.cpp
     src/googletokenverifier.h
     src/googletokenverifier.cpp
+    src/httpserver.h
     src/httpfetcher.h
     src/httpfetcher.cpp
     # Търсене в научната литература: общото...
@@ -50,7 +56,7 @@ endif()
 qt_add_executable(LibraryServer src/main.cpp)
 target_link_libraries(LibraryServer PRIVATE servercore)
 
-foreach(test tst_apiserver tst_searchquery tst_databasesearch)
+foreach(test tst_apiserver tst_searchquery tst_databasesearch tst_booksummary)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE servercore Qt6::Test)
     add_test(NAME ${test} COMMAND ${test})

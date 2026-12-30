@@ -1,19 +1,26 @@
+<script module lang="ts">
+  let lastTyped = '' // за да не се губи написаното, когато се върне от книга
+</script>
+
 <script lang="ts">
-  // "Търсене навсякъде": едно поле, много места наведнъж.
-  //  - нашият каталог;
-  //  - научните бази (OpenAlex, Scopus, Web of Science, ProQuest, PubMed) -
-  //    в тях търси нашият сървър, на живо, а резултатите се сливат в един
-  //    списък (lib/mergeResults.ts);
+  // „Търсене“: едно поле, много места наведнъж.
+  //  - книгите от нашата библиотека. Преди да се търси, се разглеждат по
+  //    категории, а докато се пише, списъкът се стеснява сам;
+  //  - другите бази (OpenAlex, Scopus, Web of Science, ProQuest, PubMed) - след
+  //    „Търси“. В тях търси нашият сървър, на живо, а резултатите се сливат в
+  //    един списък (lib/mergeResults.ts);
   //  - останалите бази от списъка на библиотекаря - отварят се с готовата
   //    заявка.
   // Всяка база се пита отделно и едновременно с другите: бавната или
-  // недостъпната не спира останалите.
+  // недостъпната не спира останалите. Кое откъде е, показва знакът до него
+  // (components/Origin.svelte).
   //
   // Филтрите са в адреса (вж. lib/searchFilters.ts): всяка промяна сменя
   // адреса, а смяната на адреса пуска ново търсене.
-  import { onMount, untrack } from 'svelte'
+  import { untrack } from 'svelte'
   import { accessGuides } from '../lib/accessGuides'
   import { api, type ApiError } from '../lib/api'
+  import { connection } from '../lib/connection.svelte'
   import { mergeResults, type MergedWork, type SourceResults } from '../lib/mergeResults'
   import { aboutText } from '../lib/questionText'
   import { askPath, go } from '../lib/router.svelte'
@@ -34,14 +41,18 @@
   import type { Category, Edition, Facets, FoundPage, Resource, SearchSource, SourceKey } from '../lib/types'
   import AccessHelp from '../components/AccessHelp.svelte'
   import AccessSteps from '../components/AccessSteps.svelte'
+  import BookCard from '../components/BookCard.svelte'
   import DatabasesInfo from '../components/DatabasesInfo.svelte'
   import FilterPanel from '../components/FilterPanel.svelte'
+  import Origin from '../components/Origin.svelte'
 
   let { q, filters }: { q: string; filters: SearchFilters } = $props()
 
   const PageSize = 20 // колкото връща и разрешава сървърът
   const MaxPage = 50
   const Patience = 2500 // мс: колко чакаме най-бавната база, преди да покажем другите
+  const FirstCategories = 5
+  const BooksStep = 30 // по колко наши книги се показват при разглеждане
 
   // Докъде е стигнала една база.
   interface Answer {
@@ -54,10 +65,13 @@
   }
 
   let input = $state('')
-  // Нашият каталог
+  // Нашата библиотека
+  let typed = $state('') // каквото се пише, преди да е натиснато „Търси“
   let local = $state<Edition[]>([])
   let localState = $state<'idle' | 'loading' | 'done' | 'error'>('idle')
   let showAllLocal = $state(false)
+  let shownBooks = $state(BooksStep)
+  let showAllCategories = $state(false)
   // Научните бази
   let sources = $state.raw<SearchSource[] | null>(null) // null = още не знаем кои са
   let answers = $state<Record<SourceKey, Answer>>({})
@@ -93,7 +107,14 @@
   )
   // Бутоните с базите: и тези, които само се отварят, докато няма ключ за тях.
   const sourceChips = $derived((sources ?? []).filter((s) => s.ready || resources.some((r) => r.live === s.key)))
-  const localShown = $derived(f.source === 'all' && !showAllLocal ? local.slice(0, 3) : local)
+  const localShown = $derived(!q ? local.slice(0, shownBooks) : f.source === 'all' && !showAllLocal ? local.slice(0, 3) : local)
+  // При много категории: първите няколко + бутон с броя на останалите.
+  // Избраната се вижда винаги.
+  const visibleCategories = $derived(
+    showAllCategories || categories.length <= FirstCategories + 1
+      ? categories
+      : categories.filter((c, i) => i < FirstCategories || c.id === filters.category),
+  )
 
   // Избраната база, ако не можем да търсим в нея оттук: отваряме я със
   // заявката.
@@ -108,8 +129,8 @@
   // Избраната научна база си има свой бутон - вж. sourceChips.
   const chips = $derived.by(() => {
     const list: { label: string; without: Partial<SearchFilters> }[] = []
-    if (f.source === 'library') list.push({ label: 'Само библиотеката', without: { source: 'all' } })
-    if (f.source === 'world') list.push({ label: 'Само научните бази', without: { source: 'all' } })
+    if (f.source === 'library') list.push({ label: 'Само нашата библиотека', without: { source: 'all' } })
+    if (f.source === 'world') list.push({ label: 'Само другите бази', without: { source: 'all' } })
     if (external && f.source.includes(':')) list.push({ label: external.name, without: { source: 'all' } })
     for (const t of f.types) list.push({ label: typeLabels[t], without: { types: f.types.filter((x) => x !== t) } })
     for (const id of f.fields) list.push({ label: fieldLabels[id], without: { fields: f.fields.filter((x) => x !== id) } })
@@ -131,10 +152,22 @@
     go(searchPath(q, next))
   }
 
-  function submit(event: SubmitEvent) {
-    event.preventDefault()
+  function submit(event?: SubmitEvent) {
+    event?.preventDefault()
     const text = input.trim()
-    if (text) go(searchPath(text, filters))
+    if (!text) return
+    lastTyped = ''
+    go(searchPath(text, filters))
+  }
+
+  // Нашите книги се търсят, докато се пише (с пауза от 300 мс). Другите бази
+  // имат дневни лимити - те чакат „Търси“.
+  let typingTimer: number | undefined
+  function onInput() {
+    const text = input.trim()
+    clearTimeout(typingTimer)
+    if (q && !text) go(searchPath('', filters)) // изчистено поле - обратно към разглеждането
+    else if (!q) typingTimer = window.setTimeout(() => (typed = lastTyped = text), 300)
   }
 
   function params(page: number) {
@@ -144,15 +177,26 @@
     return p
   }
 
-  async function loadLocal(id: number) {
+  // Какво да се поиска от нашата библиотека; null = тя не участва.
+  const wantedBooks = $derived.by(() => {
+    if (!searchesLibrary(f)) return null
+    const p = new URLSearchParams()
+    if (q || typed) p.set('q', q || typed)
+    for (const key of ['category', 'format', 'from', 'to'] as const) if (f[key]) p.set(key, String(f[key]))
+    return p.toString()
+  })
+
+  let localId = 0
+  async function loadLocal(wanted: string) {
+    const id = ++localId
     localState = 'loading'
     try {
-      const found = await api.get<Edition[]>(`/editions?${params(1)}`)
-      if (id !== searchId) return
+      const found = await api.get<Edition[]>(`/editions?${wanted}`)
+      if (id !== localId) return
       local = found
       localState = 'done'
     } catch {
-      if (id === searchId) localState = 'error'
+      if (id === localId) localState = 'error'
     }
   }
 
@@ -199,32 +243,48 @@
   // Отказ, който повторен опит няма да промени (вж. SourceError на сървъра).
   const isFinal = (code: string) => ['filters', 'query', 'network', 'key'].includes(code)
 
-  // Ново търсене при всяка промяна на адреса (заявка или филтри).
-  // untrack - ефектът следи само трите неща, прочетени преди него.
+  // Ново търсене в другите бази при всяка промяна на адреса (заявка или
+  // филтри). untrack - ефектът следи само трите неща, прочетени преди него.
   $effect(() => {
     const query = q
-    const wanted = f
+    void f
     const known = sources
     untrack(() => {
-      input = query
       const id = ++searchId
-      local = []
-      localState = 'idle'
       answers = {}
       batches = []
       facets = {}
       expanded = {}
-      showAllLocal = false
       copied = false
-      if (!query || !known) return
-      if (searchesLibrary(wanted)) void loadLocal(id)
-      void ask(id, active)
+      if (query && known) void ask(id, active)
     })
   })
 
-  onMount(() => {
+  // Нашите книги: и при разглеждане, без нищо написано. Докато дойдат новите,
+  // старите остават - списъкът не примигва при всяка буква.
+  $effect(() => {
+    const wanted = wantedBooks
+    if (connection.offline) return // върне ли се връзката, се зареждат сами
+    untrack(() => {
+      showAllLocal = false
+      shownBooks = BooksStep
+      if (wanted !== null) void loadLocal(wanted)
+    })
+  })
+  $effect(() => {
+    input = q || lastTyped
+    typed = q ? '' : lastTyped
+  })
+
+  let listsAsked = false
+  $effect(() => {
+    if (connection.offline || listsAsked) return
+    listsAsked = true
     // Не дойде ли списъкът с бази, търсим само в библиотеката.
-    api.get<SearchSource[]>('/search').then((s) => (sources = s)).catch(() => (sources = []))
+    api.get<SearchSource[]>('/search').then((s) => (sources = s)).catch(() => {
+      sources = []
+      listsAsked = false // пак, щом има връзка
+    })
     api.get<Resource[]>('/resources').then((r) => (resources = r)).catch(() => {})
     api.get<Category[]>('/categories').then((c) => (categories = c)).catch(() => {})
   })
@@ -238,7 +298,7 @@
 
 <div class="search-page">
   <form class="search-row" onsubmit={submit}>
-    <input type="search" placeholder="Тема, заглавие, автор, DOI…" bind:value={input} aria-label="Търсене" />
+    <input type="search" placeholder="Заглавие, автор, тема, ISBN, DOI…" bind:value={input} oninput={onInput} aria-label="Търсене" />
     <button class="primary">Търси</button>
   </form>
   <div class="chips">
@@ -247,11 +307,43 @@
   </div>
 
   {#if !q}
-    {#if sources?.length}
-      <p class="muted intro">
-        Търси едновременно в каталога на библиотеката и в научните бази: {sources.filter((s) => s.ready).map((s) => s.name).join(', ')}.
-      </p>
-    {/if}
+    <section class="stack">
+      <h3 class="origin-title"><Origin ours={true} /> Нашата библиотека{localState === 'done' ? ` (${local.length})` : ''}</h3>
+      {#if categories.length}
+        <div class="chips" role="group" aria-label="Категории">
+          <button class="chip" class:active={!filters.category} onclick={() => apply({ ...filters, category: 0 })}>Всички</button>
+          {#each visibleCategories as c (c.id)}
+            <button class="chip" class:active={filters.category === c.id}
+              onclick={() => apply({ ...filters, category: filters.category === c.id ? 0 : c.id })}>{c.name}</button>
+          {/each}
+          {#if categories.length > FirstCategories + 1}
+            <button class="chip more" aria-expanded={showAllCategories} onclick={() => (showAllCategories = !showAllCategories)}>
+              {showAllCategories ? 'По-малко ▴' : `Още ${categories.length - visibleCategories.length} ▾`}
+            </button>
+          {/if}
+        </div>
+      {/if}
+      {#if typed}
+        <button class="elsewhere" onclick={() => submit()}>🌐 Търси „{typed}“ и в другите бази</button>
+      {/if}
+      {#if connection.offline}
+        <a class="button primary" href="#/books">📚 Към изтеглените книги</a>
+      {:else if localState === 'error'}
+        <p class="error">Списъкът с книгите не може да се зареди.</p>
+      {:else if localState === 'done' && !local.length}
+        <p class="muted">Няма такава книга в нашата библиотека.</p>
+        {#if typed}<a href={`#${askPath(`Търся: ${typed.slice(0, 200)}`)}`}>💬 Питай библиотеката за „{typed}“</a>{/if}
+      {:else if !local.length}
+        <p class="muted">Зареждане…</p>
+      {:else}
+        <ul class="grid-list">
+          {#each localShown as e (e.id)}<li><BookCard edition={e} /></li>{/each}
+        </ul>
+        {#if local.length > localShown.length}
+          <button onclick={() => (shownBooks += BooksStep)}>Още книги ({local.length - localShown.length})</button>
+        {/if}
+      {/if}
+    </section>
   {:else}
     <div class="search-layout">
       <!-- На компютър: колона; на телефон е скрита и се показва в листа. -->
@@ -286,27 +378,16 @@
 
         {#if searchesLibrary(f)}
           <section class="stack">
-            <h3>В библиотеката{localState === 'done' ? ` (${local.length})` : ''}</h3>
+            <h3 class="origin-title"><Origin ours={true} /> Нашата библиотека{localState === 'done' ? ` (${local.length})` : ''}</h3>
             {#if localState === 'error'}
-              <p class="error">Каталогът не отговаря.</p>
+              <p class="error">Списъкът с книгите не може да се зареди.</p>
             {:else if localState !== 'done'}
               <p class="muted">Търсене…</p>
             {:else if local.length === 0}
-              <p class="muted">Няма издания в нашата библиотека.</p>
+              <p class="muted">Няма такава книга в нашата библиотека.</p>
             {:else}
               <ul class="grid-list">
-                {#each localShown as e (e.id)}
-                  <li>
-                    <button class="book" onclick={() => go(`/book/${e.id}`)}>
-                      <span class="cover" data-format={e.format}>{e.formatName}</span>
-                      <span class="info">
-                        <strong>{e.title}</strong>
-                        <span class="muted">{e.author || 'Неизвестен автор'}{e.year ? ` · ${e.year}` : ''}</span>
-                        {#if e.category}<span class="tag">{e.category}</span>{/if}
-                      </span>
-                    </button>
-                  </li>
-                {/each}
+                {#each localShown as e (e.id)}<li><BookCard edition={e} /></li>{/each}
               </ul>
               {#if local.length > localShown.length}
                 <button class="link left" onclick={() => (showAllLocal = true)}>Покажи всички {local.length}</button>
@@ -317,7 +398,7 @@
 
         {#if f.source !== 'library'}
           <section class="stack">
-            <h3>Научни бази</h3>
+            <h3 class="origin-title"><Origin ours={false} /> Други бази</h3>
             <!-- Коя база колко намери. Натискане = само в нея, пак = навсякъде. -->
             <div class="source-chips" aria-label="Бази">
               {#each sourceChips as s (s.key)}
@@ -333,7 +414,7 @@
               <p class={external ? 'error' : 'muted small'} role="status">
                 {#each failed as s (s.key)}
                   {answers[s.key].error}
-                  {#if !isFinal(answers[s.key].code)}<button class="link" onclick={() => ask(searchId, [s])}>Опитай пак</button>{/if}
+                  {#if !isFinal(answers[s.key].code)}<button class="link" onclick={() => ask(searchId, [s])}>Опитай пак</button>{/if}{' '}
                 {/each}
               </p>
             {/if}
@@ -381,10 +462,13 @@
               <ul class="list">
                 {#each works as w (w.key)}
                   <li class="card work">
-                    <span class="badges">
-                      {#if typeLabels[w.type]}<span class="tag">{typeLabels[w.type]}</span>{/if}
-                      {#if w.openAccess}<span class="tag oa">Свободен достъп</span>{/if}
-                    </span>
+                    <Origin ours={false} />
+                    {#if typeLabels[w.type] || w.openAccess}
+                      <span class="badges">
+                        {#if typeLabels[w.type]}<span class="tag">{typeLabels[w.type]}</span>{/if}
+                        {#if w.openAccess}<span class="tag oa">Свободен достъп</span>{/if}
+                      </span>
+                    {/if}
                     <strong>{w.title || 'Без заглавие'}</strong>
                     <span class="muted small">{authorsOf(w)}</span>
                     <span class="small">{[w.venue, w.year || ''].filter(Boolean).join(' · ')}</span>

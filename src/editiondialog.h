@@ -4,6 +4,7 @@
 
 #include <QDialog>
 
+class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QPlainTextEdit;
@@ -18,6 +19,8 @@ class EditionDialog : public QDialog
 public:
     explicit EditionDialog(const Edition &edition, QWidget *parent = nullptr);
     Edition edition() const { return m_edition; }
+    // Библиотекарят е отметнал резюмето от ИИ за изтриване.
+    bool removeSummary() const;
 
 private:
     void accept() override;
@@ -31,4 +34,5 @@ private:
     QLineEdit *m_publisher = nullptr;
     QLineEdit *m_language = nullptr;
     QPlainTextEdit *m_description = nullptr;
+    QCheckBox *m_removeSummary = nullptr; // само ако книгата има резюме
 };

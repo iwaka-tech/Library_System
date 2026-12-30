@@ -5,7 +5,7 @@
 // парче е <span> точно върху нарисуваните букви. Маркираш невидимия текст,
 // а изглежда, че маркираш страницата.
 import { TextLayer, type PageViewport, type PDFPageProxy } from 'pdfjs-dist'
-import { findQuote, normalize } from './quotes'
+import { findQuote, normalize, type Place } from './quotes'
 import { cleanSelection } from './pageText'
 
 export interface Picked {
@@ -97,20 +97,34 @@ export function readSelection(container: HTMLElement): Picked | null {
   if (!/[\p{L}\p{N}]/u.test(text)) return null
   let start = 0
   if (container.contains(range.startContainer)) {
+    // Абзацът от подредения наново текст помни колко букви има преди него.
+    const block = blockOf(range.startContainer)
     const before = document.createRange()
-    before.selectNodeContents(container)
+    before.selectNodeContents(block ?? container)
     before.setEnd(range.startContainer, range.startOffset)
-    start = normalize(before.toString()).text.length
+    start = Number(block?.dataset.at ?? 0) + normalize(before.toString()).text.length
   }
   return { text, start, rect: range.getBoundingClientRect() }
 }
 
-// Цитат -> място в слоя (null, ако текстът не се намира).
+const blockOf = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-at]')
+
+// Цитат -> място в слоя или в подредения наново текст (null, ако го няма).
 export function quoteRange(container: HTMLElement, quote: string, start: number): Range | null {
   const nodes: Text[] = []
+  const places: Place[] = []
+  let length = 0
+  let last: HTMLElement | null | undefined
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
-  while (walker.nextNode()) nodes.push(walker.currentNode as Text)
-  const found = findQuote(nodes.map((n) => n.data).join(''), quote, start)
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    const block = blockOf(node)
+    if (block && block !== last) places.push({ index: length, at: Number(block.dataset.at) })
+    last = block
+    nodes.push(node)
+    length += node.length
+  }
+  const found = findQuote(nodes.map((n) => n.data).join(''), quote, start, places)
   if (!found) return null
   const range = document.createRange()
   let offset = 0

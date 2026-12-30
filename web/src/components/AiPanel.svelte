@@ -6,6 +6,7 @@
   import { ApiError } from '../lib/api'
   import { Speaker } from '../lib/speaker.svelte'
   import AiConnect from './AiConnect.svelte'
+  import LetterSize from './LetterSize.svelte'
 
   export interface Topic {
     page: number
@@ -18,12 +19,14 @@
     edition,
     topic,
     getText,
+    onResize,
     onSave,
     onClose,
   }: {
     edition: number
     topic: Topic
     getText: (page: number) => Promise<string[]>
+    onResize: (steps: 1 | -1) => void
     onSave: ((answer: string, topic: Topic) => Promise<void>) | null // null = без бележки (библиотекар)
     onClose: () => void
   } = $props()
@@ -188,7 +191,10 @@
 <aside class="side" aria-label="Обяснение от ИИ">
   <div class="side-head">
     <strong>Обяснение</strong>
-    {#if ai.status?.connected && ai.quota}<span class="muted small">{quotaText(ai.quota)}</span>{/if}
+    {#if ai.status?.connected}
+      {#if ai.quota}<span class="muted small">{quotaText(ai.quota)}</span>{/if}
+      <LetterSize {onResize} />
+    {/if}
     <button class="icon" aria-label="Затвори" onclick={onClose}>✕</button>
   </div>
 

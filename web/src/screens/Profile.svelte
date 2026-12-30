@@ -15,7 +15,8 @@
   let busy = $state(false)
   const today = new Date().toISOString().slice(0, 10)
 
-  onMount(async () => {
+  async function load() {
+    error = ''
     try {
       fields = await api.get<ProfileField[]>('/profile-fields')
       const current = await api.get<{ values: Record<string, string> }>('/me/profile')
@@ -23,7 +24,8 @@
     } catch (e) {
       error = (e as Error).message
     }
-  })
+  }
+  onMount(load)
 
   async function save(event: SubmitEvent) {
     event.preventDefault()
@@ -68,5 +70,9 @@
   {/each}
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if saved && !firstTime}<p class="ok">Профилът е запазен.</p>{/if}
-  <button class="primary" disabled={busy || fields.length === 0}>{firstTime ? 'Продължи' : 'Запази'}</button>
+  {#if error && fields.length === 0}
+    <button type="button" class="primary" onclick={load}>Опитай пак</button>
+  {:else}
+    <button class="primary" disabled={busy || fields.length === 0}>{firstTime ? 'Продължи' : 'Запази'}</button>
+  {/if}
 </form>

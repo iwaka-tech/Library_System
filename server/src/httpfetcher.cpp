@@ -4,10 +4,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 
-#include <chrono>
-#include <future>
-#include <memory>
-
 HttpFetcher::HttpFetcher()
 {
     m_thread.setObjectName(QStringLiteral("network"));
@@ -26,13 +22,16 @@ HttpFetcher::~HttpFetcher()
     m_thread.wait();
 }
 
-HttpFetcher::Result HttpFetcher::get(const QUrl &url, int timeoutMs) const
+HttpFetcher::Pending HttpFetcher::start(const QUrl &url, int timeoutMs) const
 {
-    // "Обещание" за резултат: мрежовата нишка го изпълва, тази нишка чака.
-    // shared_ptr - ако се откажем да чакаме, обещанието живее, докато
-    // мрежовата нишка приключи.
+    // "Обещание" за резултат: мрежовата нишка го изпълва, а Pending::result()
+    // го чака. shared_ptr - ако се откажем да чакаме, обещанието живее,
+    // докато мрежовата нишка приключи.
     auto promise = std::make_shared<std::promise<Result>>();
-    std::future<Result> future = promise->get_future();
+    Pending pending;
+    pending.m_answer = promise->get_future();
+    // Резерва за всеки случай: малко над времето на самата заявка.
+    pending.m_giveUpAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs + 2000);
 
     QMetaObject::invokeMethod(m_context, [this, url, timeoutMs, promise] {
         QNetworkRequest request(url);
@@ -49,11 +48,14 @@ HttpFetcher::Result HttpFetcher::get(const QUrl &url, int timeoutMs) const
             reply->deleteLater();
         });
     }, Qt::QueuedConnection);
+    return pending;
+}
 
-    // Резерва за всеки случай: малко над времето на самата заявка.
-    if (future.wait_for(std::chrono::milliseconds(timeoutMs + 2000)) != std::future_status::ready)
+HttpFetcher::Result HttpFetcher::Pending::result()
+{
+    if (m_answer.wait_until(m_giveUpAt) != std::future_status::ready)
         return Result{0, {}, QStringLiteral("Изтече времето за отговор.")};
-    return future.get();
+    return m_answer.get();
 }
 
 std::shared_ptr<HttpStream> HttpFetcher::open(const QUrl &url, const Headers &headers, const QByteArray &body,

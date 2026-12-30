@@ -4,6 +4,7 @@
 #include "datafolder.h"
 #include "editionstab.h"
 #include "filestore.h"
+#include "inquiriestab.h"
 #include "loanstab.h"
 #include "materialstab.h"
 #include "readerstab.h"
@@ -34,6 +35,14 @@ MainWindow::MainWindow(QWidget *parent)
     m_tabs->addTab(m_editionsTab, QStringLiteral("Материали"));
     m_studentsTab = new StudentsTab;
     m_tabs->addTab(m_studentsTab, QStringLiteral("Студенти"));
+    m_inquiriesTab = new InquiriesTab;
+    m_tabs->addTab(m_inquiriesTab, QStringLiteral("Запитвания"));
+    // Броят в името на таба личи и докато се работи в друг таб.
+    connect(m_inquiriesTab, &InquiriesTab::waitingChanged, this, [this](int count) {
+        m_tabs->setTabText(m_tabs->indexOf(m_inquiriesTab),
+                           count > 0 ? QStringLiteral("Запитвания (%1)").arg(count) : QStringLiteral("Запитвания"));
+    });
+    m_inquiriesTab->refresh();
     m_statisticsTab = new StatisticsTab;
     m_tabs->addTab(m_statisticsTab, QStringLiteral("Статистика"));
 
@@ -93,6 +102,8 @@ void MainWindow::onTabChanged(int index)
         m_editionsTab->reloadFilters(); // категориите може да са сменени в друг таб
     else if (tab == m_studentsTab)
         m_studentsTab->refresh();
+    else if (tab == m_inquiriesTab)
+        m_inquiriesTab->refresh();
     else if (tab == m_statisticsTab)
         m_statisticsTab->refresh();
     else if (tab == m_materialsTab)

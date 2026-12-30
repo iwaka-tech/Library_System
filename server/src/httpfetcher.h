@@ -7,7 +7,8 @@
 // студенти чакат с нас. Затова мрежата има своя нишка с цикъл на
 // събитията, а QNetworkAccessManager в нея води много заявки наведнъж.
 // get() може да се вика от всяка нишка (освен самата мрежова): изпраща
-// заявката и чака само собствения си отговор.
+// заявката и чака само собствения си отговор. start() само я изпраща - така
+// една нишка пуска няколко заявки заедно и после събира отговорите.
 
 #include <QByteArray>
 #include <QList>
@@ -16,7 +17,9 @@
 #include <QThread>
 #include <QUrl>
 
+#include <chrono>
 #include <condition_variable>
+#include <future>
 #include <memory>
 #include <mutex>
 
@@ -66,7 +69,19 @@ public:
     HttpFetcher(const HttpFetcher &) = delete;
     HttpFetcher &operator=(const HttpFetcher &) = delete;
 
-    Result get(const QUrl &url, int timeoutMs) const;
+    // Изпратена заявка, чийто отговор още не сме взели.
+    class Pending
+    {
+    public:
+        Result result(); // чака отговора; вика се веднъж
+
+    private:
+        friend class HttpFetcher;
+        std::future<Result> m_answer;
+        std::chrono::steady_clock::time_point m_giveUpAt;
+    };
+    Pending start(const QUrl &url, int timeoutMs) const;
+    Result get(const QUrl &url, int timeoutMs) const { return start(url, timeoutMs).result(); }
 
     using Headers = QList<QPair<QByteArray, QByteArray>>;
     // Изпраща заявка и веднага връща потока на отговора. Празно body = GET.

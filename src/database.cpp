@@ -205,11 +205,11 @@ bool Database::migrateData(QSqlDatabase db, QString *errorMessage)
             return false;
         }
     }
-    if (version < 2) {
+    if (version < 3) {
+        QStringList steps;
         // 2: статистиката на четенето става анонимна. Сесиите губят връзката
         // си със студента; преписва се само групата му (факултет, курс...),
         // а началото се закръгля до час. Нова база вече е такава.
-        QStringList steps;
         if (hasColumn(db, QStringLiteral("reading_sessions"), QStringLiteral("student_email"))) {
             steps << QStringLiteral("INSERT INTO reading_session_groups (session_id, field_id, value)"
                                     " SELECT r.id, v.field_id, v.value FROM reading_sessions r"
@@ -219,7 +219,28 @@ bool Database::migrateData(QSqlDatabase db, QString *errorMessage)
                                     " COALESCE(strftime('%Y-%m-%dT%H:00:00', started_at), started_at)")
                   << QStringLiteral("ALTER TABLE reading_sessions DROP COLUMN student_email");
         }
-        steps << QStringLiteral("PRAGMA user_version = 2");
+        // 3: номерът на изтрит въпрос вече не се дава на следващия (защо - вж.
+        // inquiries в schema.sql). SQLite не може да добави AUTOINCREMENT към
+        // готова таблица, затова въпросите се преместват в нова. Съобщенията
+        // се пазят настрани: DROP TABLE би ги изтрил заедно с въпросите.
+        if (reusesInquiryNumbers(db)) {
+            steps << QStringLiteral("CREATE TEMP TABLE kept_messages AS SELECT * FROM inquiry_messages")
+                  << QStringLiteral("DELETE FROM inquiry_messages")
+                  << QStringLiteral("CREATE TABLE new_inquiries (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                                    " student_email TEXT REFERENCES students(email) ON DELETE CASCADE,"
+                                    " key_hash TEXT UNIQUE CHECK (length(key_hash) = 64),"
+                                    " about TEXT CHECK (length(about) <= 300),"
+                                    " answered_to INTEGER NOT NULL DEFAULT 0,"
+                                    " seen_to INTEGER NOT NULL DEFAULT 0,"
+                                    " CHECK ((student_email IS NULL) <> (key_hash IS NULL)))")
+                  << QStringLiteral("INSERT INTO new_inquiries SELECT * FROM inquiries")
+                  << QStringLiteral("DROP TABLE inquiries")
+                  << QStringLiteral("ALTER TABLE new_inquiries RENAME TO inquiries")
+                  << QStringLiteral("CREATE INDEX idx_inquiries_student ON inquiries(student_email)")
+                  << QStringLiteral("INSERT INTO inquiry_messages SELECT * FROM kept_messages")
+                  << QStringLiteral("DROP TABLE kept_messages");
+        }
+        steps << QStringLiteral("PRAGMA user_version = 3");
         // В SQLite и ALTER TABLE, и user_version се връщат с ROLLBACK: при
         // грешка базата остава каквато е била и промяната се пробва пак.
         db.transaction();
@@ -291,6 +312,15 @@ bool Database::addMissingColumns(const QSqlDatabase &db, QString *errorMessage)
         return false;
     }
     return true;
+}
+
+// Таблицата с въпросите от първата ѝ версия - без AUTOINCREMENT.
+bool Database::reusesInquiryNumbers(const QSqlDatabase &db)
+{
+    QSqlQuery query(db); // sqlite_master пази CREATE заявката на всяка таблица
+    return query.exec(QStringLiteral("SELECT 1 FROM sqlite_master WHERE name = 'inquiries'"
+                                     " AND sql NOT LIKE '%AUTOINCREMENT%'"))
+           && query.next();
 }
 
 bool Database::hasColumn(const QSqlDatabase &db, const QString &table, const QString &column)

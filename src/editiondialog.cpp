@@ -2,7 +2,9 @@
 
 #include "categoryrepository.h"
 #include "editionrepository.h"
+#include "editionsummary.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDate>
 #include <QDialogButtonBox>
@@ -13,6 +15,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QVBoxLayout>
 
 EditionDialog::EditionDialog(const Edition &edition, QWidget *parent)
     : QDialog(parent)
@@ -71,7 +74,23 @@ EditionDialog::EditionDialog(const Edition &edition, QWidget *parent)
     form->addRow(QStringLiteral("Издател:"), m_publisher);
     form->addRow(QStringLiteral("Език:"), m_language);
     form->addRow(QStringLiteral("Описание:"), m_description);
+    // Резюмето го пише ИИ, но студентите го виждат от името на библиотеката.
+    if (const auto summary = EditionSummaryRepository().find(edition.id)) {
+        auto *text = new QPlainTextEdit(summary->text);
+        text->setReadOnly(true);
+        text->setTabChangesFocus(true);
+        m_removeSummary = new QCheckBox(QStringLiteral("Изтрий го (при следващо поискване се прави ново)"));
+        auto *box = new QVBoxLayout;
+        box->addWidget(text);
+        box->addWidget(m_removeSummary);
+        form->addRow(QStringLiteral("Резюме от ИИ:"), box);
+    }
     form->addRow(buttons);
+}
+
+bool EditionDialog::removeSummary() const
+{
+    return m_removeSummary && m_removeSummary->isChecked();
 }
 
 void EditionDialog::accept()

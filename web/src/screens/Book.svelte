@@ -1,19 +1,30 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { api, humanSize } from '../lib/api'
+  import { myBooks } from '../lib/myBooks.svelte'
   import { aboutText } from '../lib/questionText'
-  import { askPath, go } from '../lib/router.svelte'
+  import { askPath, go, replace } from '../lib/router.svelte'
+  import { summaries } from '../lib/summaries.svelte'
   import type { Edition } from '../lib/types'
+  import DownloadButton from '../components/DownloadButton.svelte'
+  import Origin from '../components/Origin.svelte'
 
-  let { id }: { id: number } = $props()
+  let { id, summary }: { id: number; summary: boolean } = $props() // summary = направо на резюмето
   let edition = $state<Edition | null>(null)
   let error = $state('')
+  const position = $derived(myBooks.find(id)?.position || edition?.progress)
 
   onMount(async () => {
     try {
       edition = await api.get<Edition>(`/editions/${id}`)
     } catch (e) {
-      error = (e as Error).message
+      edition = myBooks.find(id)?.edition ?? null // изтеглената се вижда и без интернет
+      if (!edition) error = (e as Error).message
+    }
+    if (summary && edition) {
+      replace(`/book/${id}`) // при връщане назад да не се отваря пак
+      await tick() // смяната на адреса затваря прозорчето - затова се отваря след нея
+      summaries.show(edition)
     }
   })
 </script>
@@ -29,13 +40,20 @@
         <p class="muted">{edition.author || 'Неизвестен автор'}</p>
         {#if edition.category}<span class="tag">{edition.category}</span>{/if}
       </div>
+      <Origin ours={true} />
     </div>
 
-    {#if edition.readable}
-      <button class="primary" onclick={() => go(`/read/${edition!.id}`)}>
-        {edition.progress ? `Продължи от стр. ${edition.progress}` : 'Чети'}
-      </button>
-    {:else}
+    <div class="book-actions">
+      {#if edition.readable}
+        <button class="primary" onclick={() => go(`/read/${edition!.id}`)}>
+          {position ? `Продължи от стр. ${position}` : 'Чети'}
+        </button>
+        <DownloadButton {edition} showSize={true} />
+      {/if}
+      <button onclick={() => summaries.show(edition!)}>✨ Резюме</button>
+    </div>
+    {#if myBooks.errors[id]}<p class="error" role="alert">{myBooks.errors[id]}</p>{/if}
+    {#if !edition.readable}
       <p class="muted">Форматът {edition.formatName} още не може да се чете в приложението (предстои EPUB).</p>
     {/if}
 

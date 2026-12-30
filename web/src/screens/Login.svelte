@@ -1,7 +1,7 @@
 <script lang="ts">
   // Вход: бутонът на Google (Google Identity Services) връща id_token,
-  // който сървърът проверява. Без настроен Google клиент и в режим за
-  // разработка се показва вход само с имейл.
+  // който сървърът проверява. Без настроен Google клиент (при разработка и в
+  // готовата папка) се показва пробен вход само с имейл.
   import { onMount } from 'svelte'
   import { api } from '../lib/api'
   import { insideApp } from '../lib/browser'
@@ -81,8 +81,8 @@
 
   {#if config?.devLogin}
     <form class="card dev" onsubmit={devSignIn}>
-      <strong>Вход за разработка</strong>
-      <small class="muted">Само на този компютър, без Google. Не е включен на истинския сървър.</small>
+      <strong>Пробен вход</strong>
+      <small class="muted">Без парола и само на този компютър. На сървъра на университета го няма.</small>
       <input type="email" required placeholder={`ime@${config.domain}`} bind:value={devEmail} />
       <input placeholder="Име (по желание)" bind:value={devName} />
       <button class="primary" disabled={busy}>Вход</button>

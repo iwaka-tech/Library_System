@@ -5,6 +5,7 @@
 #include "categoryrepository.h"
 #include "datetableitem.h"
 #include "editiondialog.h"
+#include "editionsummary.h"
 #include "scandialog.h"
 
 #include "tutorialdialog.h"
@@ -82,6 +83,7 @@ EditionsTab::EditionsTab(bool readOnly, QWidget *parent)
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->verticalHeader()->hide();
+    m_table->horizontalHeader()->setSortIndicator(ColTitle, Qt::AscendingOrder); // от А към Я; Qt сам би започнал отзад напред
     m_table->horizontalHeader()->setSectionResizeMode(ColTitle, QHeaderView::Stretch);
     m_count = new QLabel;
 
@@ -267,7 +269,8 @@ void EditionsTab::editSelected()
     if (dialog.exec() != QDialog::Accepted)
         return;
     QString error;
-    if (!m_repository.update(dialog.edition(), &error))
+    if (!m_repository.update(dialog.edition(), &error)
+        || (dialog.removeSummary() && !EditionSummaryRepository().remove(edition->id, &error)))
         QMessageBox::warning(this, dialog.windowTitle(), error);
     refresh();
 }

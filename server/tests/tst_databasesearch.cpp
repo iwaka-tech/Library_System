@@ -6,8 +6,7 @@
 // попитали.
 
 #include "databasesearch.h"
-
-#include "httplib.h"
+#include "httpserver.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -15,8 +14,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <memory>
 #include <mutex>
-#include <thread>
 
 namespace {
 
@@ -93,8 +92,7 @@ private:
     void writeKeys(const QByteArray &text);
 
     QTemporaryDir m_dir;
-    httplib::Server m_fake;
-    std::thread m_thread;
+    HttpServer m_fake;
     int m_port = 0;
     std::mutex m_mutex; // пази следващите три
     std::vector<Sent> m_sent;
@@ -125,14 +123,12 @@ void TestDatabaseSearch::initTestCase()
     m_fake.Get("/pubmed/esearch.fcgi", answer(R"({"esearchresult":{"count":"30","idlist":["111","222"]}})", "application/json"));
     m_fake.Get("/pubmed/efetch.fcgi", answer(answerFrom("pubmed.xml"), "text/xml"));
     m_port = m_fake.bind_to_any_port("127.0.0.1");
-    m_thread = std::thread([this] { m_fake.listen_after_bind(); });
-    m_fake.wait_until_ready();
+    m_fake.run();
 }
 
 void TestDatabaseSearch::cleanupTestCase()
 {
-    m_fake.stop();
-    m_thread.join();
+    m_fake.finish();
 }
 
 void TestDatabaseSearch::init()
@@ -532,13 +528,14 @@ void TestDatabaseSearch::failureIsNotRemembered()
 void TestDatabaseSearch::requestsAreSpacedOut()
 {
     // PubMed: до 3 заявки в секунда, а едно търсене е две заявки.
-    std::thread other([this] {
+    const std::unique_ptr<QThread> other(QThread::create([this] {
         SearchQuery q;
         q.setText(QStringLiteral("goat"));
         m_search->search(QStringLiteral("pubmed"), q, nullptr);
-    });
+    }));
+    other->start();
     search("pubmed", "sheep");
-    other.join();
+    other->wait();
     const auto all = sent();
     QCOMPARE(int(all.size()), 4);
     for (size_t i = 1; i < all.size(); ++i) {

@@ -86,8 +86,8 @@
     <summary>Къде да търся</summary>
     <div class="options">
       <label><input type="radio" name={`source-${uid}`} checked={filters.source === 'all'} onchange={() => set({ source: 'all' })} /> Навсякъде</label>
-      <label><input type="radio" name={`source-${uid}`} checked={filters.source === 'library'} onchange={() => set({ source: 'library' })} /> Библиотеката</label>
-      <label><input type="radio" name={`source-${uid}`} checked={filters.source === 'world'} onchange={() => set({ source: 'world' })} /> Научните бази</label>
+      <label><input type="radio" name={`source-${uid}`} checked={filters.source === 'library'} onchange={() => set({ source: 'library' })} /> Нашата библиотека</label>
+      <label><input type="radio" name={`source-${uid}`} checked={filters.source === 'world'} onchange={() => set({ source: 'world' })} /> Другите бази</label>
       <span class="group-note">Само в една база</span>
       {#each live as s (s.key)}
         <label><input type="radio" name={`source-${uid}`} checked={filters.source === s.key} onchange={() => set({ source: s.key })} /> {s.name}{s.ready ? '' : ' ↗'}</label>
@@ -177,7 +177,7 @@
 
   {#if searchesLibrary(filters)}
     <details open={filters.source === 'library'}>
-      <summary>В библиотеката</summary>
+      <summary>В нашата библиотека</summary>
       <div class="options">
         <label class="stacked">Категория
           <select value={filters.category} onchange={(e) => set({ category: Number(e.currentTarget.value) })}>

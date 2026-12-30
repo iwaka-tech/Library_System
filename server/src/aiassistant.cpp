@@ -181,7 +181,9 @@ std::optional<QJsonArray> AiAssistant::buildMessages(const AiQuestion &q, QStrin
         first += QStringLiteral("\n\n<passage>\n") + passage + QStringLiteral("\n</passage>");
     first += QStringLiteral("\n\n") + task;
 
-    QJsonArray messages{QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), first}}};
+    QJsonArray messages{QJsonObject{{QStringLiteral("role"), QStringLiteral("system")},
+                                    {QStringLiteral("content"), QString::fromUtf8(kSystemPrompt)}},
+                        QJsonObject{{QStringLiteral("role"), QStringLiteral("user")}, {QStringLiteral("content"), first}}};
     // Продължението: отговор, въпрос, отговор, въпрос... - завършва с въпрос.
     if (q.turns.size() > kMaxTurns)
         return invalid(QStringLiteral("Разговорът стана твърде дълъг. Започнете нов."));
@@ -224,13 +226,9 @@ std::shared_ptr<AiAnswer> AiAssistant::ask(const AiAccount &account, const QJson
 
     HttpFetcher::Headers headers = authorization(account.key);
     headers.emplaceBack("Content-Type", "application/json");
-    QJsonArray all{QJsonObject{{QStringLiteral("role"), QStringLiteral("system")},
-                               {QStringLiteral("content"), QString::fromUtf8(kSystemPrompt)}}};
-    for (const QJsonValue &m : messages)
-        all.append(m);
     const QJsonObject body{{QStringLiteral("model"), QString::fromLatin1(kFreeModel)},
                            {QStringLiteral("stream"), true},
-                           {QStringLiteral("messages"), all},
+                           {QStringLiteral("messages"), messages},
                            {QStringLiteral("max_tokens"), 8000},
                            // Кратко обяснение: малко "мислене" = по-бърз отговор.
                            {QStringLiteral("reasoning"), QJsonObject{{QStringLiteral("effort"), QStringLiteral("low")}}}};
@@ -260,6 +258,30 @@ std::shared_ptr<AiAnswer> AiAssistant::ask(const AiAccount &account, const QJson
         // Без връзка, с невалиден ключ или без права друг модел няма да помогне.
         if (attempt == 2 || status == 0 || (status >= 401 && status <= 403))
             return nullptr;
+    }
+}
+
+std::optional<QString> AiAssistant::answer(const AiAccount &account, const QJsonArray &messages, QString *model,
+                                           AiError *error) const
+{
+    const auto stream = ask(account, messages, error);
+    if (!stream)
+        return std::nullopt;
+    QString all, part;
+    for (;;) {
+        switch (stream->next(&part, 1000)) {
+        case AiAnswer::Next::Text:
+            all += part;
+            break;
+        case AiAnswer::Next::Waiting:
+            break; // край винаги има: тишина над kTimeoutMs прекъсва заявката
+        case AiAnswer::Next::Done:
+            *model = stream->model();
+            return all;
+        case AiAnswer::Next::Failed:
+            *error = {502, part, {}};
+            return std::nullopt;
+        }
     }
 }
 

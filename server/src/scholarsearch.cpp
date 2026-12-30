@@ -3,7 +3,7 @@
 #include <QJsonDocument>
 #include <QMap>
 
-#include <future>
+#include <vector>
 
 namespace {
 constexpr int CacheSeconds = 6 * 3600;
@@ -134,17 +134,29 @@ QJsonObject ScholarSearch::normalize(const QJsonObject &work)
     return w.toJson();
 }
 
-std::optional<QJsonArray> ScholarSearch::facet(const SearchQuery &query, const QString &apiKey,
+ScholarSearch::Facet ScholarSearch::startFacet(const SearchQuery &query, const QString &apiKey, const QString &name,
                                                const QString &groupBy) const
 {
     // Броячите не зависят от подредбата и страницата - пазим ги отделно,
     // за да не се теглят пак при смяна на подредбата.
-    const QString cacheKey = requestUrl(query, {}, groupBy).toString();
-    if (const auto cached = m_cache.find(cacheKey))
-        return cached->value(QStringLiteral("facet")).toArray();
-    const HttpFetcher::Result r = m_fetcher.get(requestUrl(query, apiKey, groupBy), TimeoutMs);
+    Facet facet;
+    facet.name = name;
+    facet.groupBy = groupBy;
+    facet.cacheKey = requestUrl(query, {}, groupBy).toString();
+    if (const auto cached = m_cache.find(facet.cacheKey))
+        facet.counts = cached->value(QStringLiteral("facet")).toArray();
+    else
+        facet.request = m_fetcher.start(requestUrl(query, apiKey, groupBy), TimeoutMs);
+    return facet;
+}
+
+void ScholarSearch::finishFacet(Facet &facet) const
+{
+    if (facet.counts) // от кеша
+        return;
+    const HttpFetcher::Result r = facet.request.result();
     if (!r.ok())
-        return std::nullopt;
+        return;
     // {"group_by":[{"key":"article","count":123}, ...]}; ключът на областите
     // е адрес ("https://openalex.org/fields/27") - пазим само числото.
     QJsonArray out;
@@ -152,12 +164,12 @@ std::optional<QJsonArray> ScholarSearch::facet(const SearchQuery &query, const Q
         const QJsonObject o = g.toObject();
         const QString key = o.value(QStringLiteral("key")).toString().section(QLatin1Char('/'), -1);
         // OpenAlex има и служебни видове ("erratum", "paratext") - те само пречат.
-        if (groupBy == QLatin1String("type") && !publicationTypes().contains(key))
+        if (facet.groupBy == QLatin1String("type") && !publicationTypes().contains(key))
             continue;
         out.append(QJsonObject{{QStringLiteral("key"), key}, {QStringLiteral("count"), o.value(QStringLiteral("count"))}});
     }
-    m_cache.insert(cacheKey, QJsonObject{{QStringLiteral("facet"), out}}, false); // не измества резултатите
-    return out;
+    m_cache.insert(facet.cacheKey, QJsonObject{{QStringLiteral("facet"), out}}, false); // не измества резултатите
+    facet.counts = out;
 }
 
 std::optional<QJsonObject> ScholarSearch::search(const SearchQuery &query, SourceError *error) const
@@ -172,30 +184,29 @@ std::optional<QJsonObject> ScholarSearch::search(const SearchQuery &query, Sourc
         return cached;
 
     // На първа страница - три заявки ЕДНОВРЕМЕННО: резултатите и броячите за
-    // вид и област. std::async пуска всяка в отделна нишка; HttpFetcher ги
-    // води паралелно, така че чакаме колкото най-бавната, а не сбора им.
+    // вид и област. startFacet само ги изпраща, а мрежовата нишка ги води
+    // заедно, така че чакаме колкото най-бавната, а не сбора им.
     const QString apiKey = m_keys.current().openAlexKey;
     // "c++" OpenAlex подрежда добре, но го брои като "c" - десетки милиони
     // случайни статии. Тогава не даваме нито броя, нито броячите.
     const bool counted = !query.words || !writeSearch(*query.words).contains(QLatin1String("++"));
-    std::future<std::optional<QJsonArray>> typeFacet, fieldFacet;
+    std::vector<Facet> started;
     if (query.page == 1 && counted) {
-        typeFacet = std::async(std::launch::async, [&] { return facet(query, apiKey, QStringLiteral("type")); });
-        fieldFacet = std::async(std::launch::async, [&] {
-            return facet(query, apiKey, QStringLiteral("primary_topic.field.id"));
-        });
+        started.push_back(startFacet(query, apiKey, QStringLiteral("type"), QStringLiteral("type")));
+        started.push_back(startFacet(query, apiKey, QStringLiteral("field"), QStringLiteral("primary_topic.field.id")));
     }
     const HttpFetcher::Result r = m_fetcher.get(requestUrl(query, apiKey), TimeoutMs);
     // Броячите не са задължителни: ако не дойдат, показваме само резултатите.
     QJsonObject facets;
-    if (typeFacet.valid())
-        if (const auto f = typeFacet.get())
-            facets.insert(QStringLiteral("type"), *f);
-    if (fieldFacet.valid())
-        if (const auto f = fieldFacet.get())
-            facets.insert(QStringLiteral("field"), *f);
+    for (Facet &facet : started) {
+        finishFacet(facet);
+        if (facet.counts)
+            facets.insert(facet.name, *facet.counts);
+    }
     if (r.status == 429)
         return fail("limit", QStringLiteral("OpenAlex достигна лимита си за търсения. Опитайте пак след малко."));
+    if (r.status == 503) // спира търсенето без ключ, докато е натоварен (вж. [openalex] в server-keys.ini)
+        return fail("limit", QStringLiteral("OpenAlex е претоварен. Опитайте пак след малко."));
     const QJsonObject doc = QJsonDocument::fromJson(r.body).object();
     if (!r.ok() || !doc.contains(QStringLiteral("results")))
         return fail("down", QStringLiteral("OpenAlex не отговаря в момента."));
