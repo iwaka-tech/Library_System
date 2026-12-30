@@ -1,0 +1,30 @@
+﻿В готовата папка има и програми на други хора. Всички се разпространяват
+свободно. Ето какви са и под какъв лиценз.
+
+Програмите
+  Qt 6.12                    LGPL 3.0        https://www.qt.io
+                                             кодът: https://download.qt.io/official_releases/qt/
+  FFmpeg (камера и видео)    LGPL 2.1        https://ffmpeg.org
+  SQLite (в Qt)              без ограничения https://sqlite.org
+  GCC и MinGW-w64            GPL 3.0 с изключение за програмите, които ги ползват
+                                             https://www.mingw-w64.org
+  cpp-httplib                MIT             https://github.com/yhirose/cpp-httplib
+
+Сканирането
+  Tesseract 5.4.0            Apache 2.0      https://github.com/UB-Mannheim/tesseract/wiki
+    От libtesseract-5.dll са махнати данните за отстраняване на грешки.
+    Библиотеките до него са със собствени свободни лицензи (адресът е същият).
+  PP-OCRv5                   Apache 2.0      https://github.com/PaddlePaddle/PaddleOCR
+
+Студентското приложение
+  Svelte                     MIT             https://svelte.dev
+  Workbox                    MIT             https://developer.chrome.com/docs/workbox
+  pdf.js                     Apache 2.0      https://mozilla.github.io/pdf.js
+  ONNX Runtime Web           MIT             https://onnxruntime.ai
+  Firefox Translations       MPL 2.0         https://github.com/mozilla/translations
+  Bergamot                   MPL 2.0         https://github.com/browsermt/bergamot-translator
+  Piper, глас „Dimitar“      CC0             https://huggingface.co/rhasspy/piper-voices
+  Piper, глас „Cori“         CC BY 4.0       от Hi-Fi TTS (NVIDIA), https://huggingface.co/rhasspy/piper-voices
+  espeak-ng                  GPL 3.0         https://github.com/espeak-ng/espeak-ng
+
+Пълните текстове на GPL 3.0, LGPL 3.0, Apache 2.0 и MIT са в тази папка.

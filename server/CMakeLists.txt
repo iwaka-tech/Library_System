@@ -19,6 +19,8 @@ qt_add_library(servercore STATIC
     src/googletokenverifier.h
     src/googletokenverifier.cpp
     src/httpserver.h
+    src/localserver.h
+    src/localserver.cpp
     src/httpfetcher.h
     src/httpfetcher.cpp
     # Търсене в научната литература: общото...
@@ -56,7 +58,15 @@ endif()
 qt_add_executable(LibraryServer src/main.cpp)
 target_link_libraries(LibraryServer PRIVATE servercore)
 
-foreach(test tst_apiserver tst_searchquery tst_databasesearch tst_booksummary)
+# „Студенти“: същият сървър с малък прозорец, за готовата папка (../package).
+qt_add_executable(LibraryStudents WIN32
+    desktop/main.cpp
+    desktop/studentswindow.h
+    desktop/studentswindow.cpp
+)
+target_link_libraries(LibraryStudents PRIVATE servercore Qt6::Widgets)
+
+foreach(test tst_apiserver tst_localserver tst_searchquery tst_databasesearch tst_booksummary)
     qt_add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE servercore Qt6::Test)
     add_test(NAME ${test} COMMAND ${test})

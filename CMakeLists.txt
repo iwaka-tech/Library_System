@@ -277,3 +277,8 @@ target_link_libraries(tst_scanwidgets PRIVATE Qt6::Widgets)
 
 # Сървърът за студентското уеб приложение (server/CMakeLists.txt).
 add_subdirectory(server)
+
+# Готовата папка с двете програми (package/CMakeLists.txt).
+if(WIN32)
+    add_subdirectory(package)
+endif()
