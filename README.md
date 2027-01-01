@@ -11,10 +11,15 @@
 > with quotes, live search in scholarly databases, AI book summaries with their
 > sources and questions to the library, signed or anonymous. Backed by
 > 951 automated C++ test cases. The interface is in Bulgarian.
+> [Download both programs for Windows 11](https://github.com/iwaka-tech/Library_System/releases/latest).
 
 Десктоп приложение за библиотекаря на дигитална библиотека: електронни
 издания, студентски профили и статистика за четенето. (Студентите ползват
 отделно уеб приложение.) Курсов проект по дисциплината „Информационни системи“.
+
+**[Изтеглете готовите програми за Windows 11](https://github.com/iwaka-tech/Library_System/releases/latest)**
+– един ZIP с програмата на библиотекаря, студентското приложение и примерна
+библиотека. Нищо не се инсталира.
 
 ![Таб „Материали“](docs/images/editions.png)
 
@@ -130,6 +135,9 @@ cmake --build build/release
 `%APPDATA%\LibrarySystem\library.db`.
 
 ### Готова папка (без Qt Creator)
+
+Готова [се изтегля от GitHub](https://github.com/iwaka-tech/Library_System/releases/latest).
+От кода се прави така:
 
 ```powershell
 cmake --install build/release --prefix "C:/Библиотека"
